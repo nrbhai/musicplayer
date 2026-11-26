@@ -54,10 +54,11 @@
 
   const DECK_STYLES = [
     "vinyl-classic",
-    "vinyl-neon",
     "cassette-retro",
     "cassette-chrome",
     "cassette-deck",
+    "modern-digital",
+    "vu-meters",
     "cover",
   ];
 
@@ -449,8 +450,8 @@
           escapeHtml(track.title) +
           "</div>" +
           '<div class="track-row-sub">' +
-          escapeHtml(track.artist) +
-          (track.album ? " · " + escapeHtml(track.album) : "") +
+          '<span class="track-row-artist">' + escapeHtml(track.artist) + "</span>" +
+          (track.album ? '<span class="track-row-album"> · ' + escapeHtml(track.album) + "</span>" : "") +
           "</div>" +
           "</div>" +
           '<div class="track-tags">' +
@@ -575,7 +576,9 @@
       state.mobileView = view;
       document.body.setAttribute("data-mobile-view", view);
       document.querySelectorAll("#mobileNavBar .mobile-nav-btn").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.mobileView === view);
+        const selected = btn.dataset.mobileView === view;
+        btn.classList.toggle("active", selected);
+        btn.setAttribute("aria-pressed", String(selected));
       });
     }
 
@@ -728,6 +731,19 @@
       $("btnLyricsModeSynced").classList.toggle("active", state.lyricsMode === "synced");
       $("btnLyricsModePlain").classList.toggle("active", state.lyricsMode === "plain");
       $("btnLyricsModeStory").classList.toggle("active", state.lyricsMode === "story");
+      const selectedLyricsTab =
+        state.lyricsMode === "plain"
+          ? "btnLyricsModePlain"
+          : state.lyricsMode === "story"
+            ? "btnLyricsModeStory"
+            : "btnLyricsModeSynced";
+      ["btnLyricsModeSynced", "btnLyricsModePlain", "btnLyricsModeStory"].forEach((id) => {
+        const tab = $(id);
+        const selected = id === selectedLyricsTab;
+        tab.setAttribute("aria-selected", String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+      });
+      $("lyricsBody").setAttribute("aria-labelledby", selectedLyricsTab);
 
       const isStory = state.lyricsMode === "story";
       $("lyricsToolbar").classList.toggle("hidden", isStory);
@@ -1272,6 +1288,45 @@
       persistState();
     }
 
+    // Strip "(Official Video)", "(Lyrics)", "[Remix]" and similar noise from a title
+    function cleanSongTitle(t) {
+      return String(t || "")
+        .replace(/\((?:[^)]*?)(official|lyric|lyrics|video|audio|hd|remix|remaster|from\b)[^)]*\)/gi, " ")
+        .replace(/\[[^\]]*\]/g, " ")
+        .replace(/\s+-\s+(official|lyric|audio|video).*$/i, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    // "Title (From 'Film')" -> "Film"
+    function filmFromTitle(t) {
+      const m = String(t || "").match(/\(\s*from\s+["'\u201C\u201D\u2018\u2019]?([^"'\u201C\u201D\u2018\u2019)]+)/i);
+      return m ? m[1].trim() : "";
+    }
+
+    function uniqueQueries(list) {
+      return list.filter((x, i) => x && list.indexOf(x) === i);
+    }
+
+    // Letters and digits only, lower case: lets "Aradhana" match "Aradhana (1969 film)"
+    function normKey(s) {
+      return String(s || "").toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, "");
+    }
+
+    // True only when the text really contains the name we searched for
+    function mentions(hay, needle) {
+      const n = normKey(needle);
+      return n.length >= 3 && normKey(hay).includes(n);
+    }
+
+    async function fetchFirstWikipediaSnippet(queries, check) {
+      for (const q of queries) {
+        const hit = await fetchWikipediaSnippet(q).catch(() => null);
+        if (hit && (!check || check(hit))) return hit;
+      }
+      return null;
+    }
+
     async function fetchWikipediaSnippet(query) {
       const searchUrl =
         "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=1&utf8=1&format=json&origin=*&srsearch=" +
@@ -1360,7 +1415,15 @@
       fetchSongAndArtistStory(track, true);
     }
 
-    async function fetchSongAndArtistStory(track, silent) {
+    // "Aradhana (Original Motion Picture Soundtrack)" -> "Aradhana"
+    function cleanFilmName(name) {
+      return String(name || "")
+        .replace(/\s*\((?:original\s+)?(?:motion picture\s+)?soundtrack[^)]*\)\s*$/i, "")
+        .replace(/\s*-\s*(?:original\s+)?(?:motion picture\s+)?soundtrack.*$/i, "")
+        .trim();
+    }
+
+    async function fetchSongAndArtistStory(track, silent, filmOverride) {
       if (!track) return;
       if (state.storyLoadingTrackId === track.id) return;
       state.storyLoadingTrackId = track.id;
@@ -1369,53 +1432,76 @@
       }
 
       const artist = track.artist && track.artist !== "Unknown Artist" ? track.artist : "";
-      const songQuery = artist ? '"' + track.title + '" "' + artist + '" song' : track.title + " song";
-      const artistQuery = artist ? artist + " singer musician band" : "";
+      const cleanTitle = cleanSongTitle(track.title) || track.title;
+      const songQueries = uniqueQueries([
+        artist ? '"' + cleanTitle + '" "' + artist + '" song' : cleanTitle + " song",
+        cleanTitle + " song",
+      ]);
 
       try {
-        const [songWiki, artistWiki, itunesRes] = await Promise.all([
-          fetchWikipediaSnippet(songQuery).catch(() => null),
-          artistQuery ? fetchWikipediaSnippet(artistQuery).catch(() => null) : Promise.resolve(null),
-          fetch(
-            "https://itunes.apple.com/search?term=" +
-              encodeURIComponent((track.title + " " + artist).trim()) +
-              "&entity=song&limit=1"
-          )
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null),
+        // Step 1: song name -> soundtrack (film) and singer, from iTunes
+        const itunesRes = await fetch(
+          "https://itunes.apple.com/search?term=" + encodeURIComponent(cleanTitle) + "&entity=song&limit=10"
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        const results = itunesRes && Array.isArray(itunesRes.results) ? itunesRes.results : [];
+        // Accept an iTunes match only when the title (and the singer, if the file has one) really match
+        const titleKey = normKey(cleanTitle);
+        const itunesItem =
+          results.find((r) => {
+            const t = normKey(r.trackName);
+            const titleOk = titleKey.length >= 3 && (artist ? t.includes(titleKey) : t === titleKey);
+            const artistOk = !artist || normKey(r.artistName).includes(normKey(artist));
+            return titleOk && artistOk;
+          }) || null;
+
+        // Film priority: typed by you > "(From 'X')" in the title > iTunes soundtrack > album tag
+        const itunesFilm = itunesItem && itunesItem.collectionName ? cleanFilmName(itunesItem.collectionName) : "";
+        const filmName =
+          filmOverride ||
+          filmFromTitle(track.title) ||
+          itunesFilm ||
+          (track.album && track.album !== "Bharat Music Player" ? track.album : "");
+        const filmQueries = filmName ? uniqueQueries(['"' + filmName + '" film', filmName + " Indian film"]) : [];
+
+        // Step 2: singer (file tag first, else the singer found from the film's soundtrack)
+        const singerName = artist || (itunesItem && itunesItem.artistName) || "";
+        const artistQuery = singerName ? singerName + " singer musician band" : "";
+
+        const [songWiki, filmWiki, artistWiki] = await Promise.all([
+          fetchFirstWikipediaSnippet(songQueries, (h) => mentions(h.title, cleanTitle)),
+          filmQueries.length
+            ? fetchFirstWikipediaSnippet(filmQueries, (h) => mentions(h.title, filmName))
+            : Promise.resolve(null),
+          artistQuery
+            ? fetchWikipediaSnippet(artistQuery)
+                .then((h) => (h && singerName && mentions(h.title, singerName) ? h : null))
+                .catch(() => null)
+            : Promise.resolve(null),
         ]);
 
-        const itunesItem =
-          itunesRes && Array.isArray(itunesRes.results) && itunesRes.results[0]
-            ? itunesRes.results[0]
-            : null;
-
-        const remoteThumb =
-          (artistWiki && artistWiki.thumbnail) ||
-          (track.story && track.story.artistImage) ||
-          "";
+        const remoteThumb = (artistWiki && artistWiki.thumbnail) || "";
         const cachedThumb = remoteThumb && !remoteThumb.startsWith("data:")
           ? await imageUrlToDataUri(remoteThumb)
           : "";
 
-        const nextStory = Object.assign({}, track.story || {}, {
-          songSummary: songWiki ? songWiki.extract : (track.story && track.story.songSummary) || "",
-          songUrl: songWiki ? songWiki.url : (track.story && track.story.songUrl) || "",
-          artistSummary: artistWiki
-            ? artistWiki.extract
-            : (track.story && track.story.artistSummary) || "",
-          artistUrl: artistWiki ? artistWiki.url : (track.story && track.story.artistUrl) || "",
+        // Fresh results only: nothing verified means an honest "no info", not old text
+        const nextStory = {
+          songSummary: songWiki ? songWiki.extract : "",
+          songUrl: songWiki ? songWiki.url : "",
+          filmName: filmName || "",
+          filmSummary: filmWiki ? filmWiki.extract : "",
+          filmUrl: filmWiki ? filmWiki.url : "",
+          filmSinger: (itunesItem && itunesItem.artistName) || "",
+          artistSummary: artistWiki ? artistWiki.extract : "",
+          artistUrl: artistWiki ? artistWiki.url : "",
           artistImage: cachedThumb || remoteThumb,
-          genre:
-            (itunesItem && itunesItem.primaryGenreName) ||
-            (track.story && track.story.genre) ||
-            "",
-          releaseYear:
-            (itunesItem && itunesItem.releaseDate ? itunesItem.releaseDate.slice(0, 4) : "") ||
-            (track.story && track.story.releaseYear) ||
-            "",
+          genre: (itunesItem && itunesItem.primaryGenreName) || "",
+          releaseYear: itunesItem && itunesItem.releaseDate ? itunesItem.releaseDate.slice(0, 4) : "",
+          noInfo: !(songWiki || filmWiki || artistWiki || itunesItem),
           fetchedAt: Date.now(),
-        });
+        };
 
         track.story = nextStory;
         await saveTrackRecordSafe(track);
@@ -1423,7 +1509,7 @@
 
         if (!silent) {
           if (!nextStory.songSummary && !nextStory.artistSummary && !nextStory.genre) {
-            showToast("No Wikipedia story found — try Web search or add a custom note");
+            showToast("No Wikipedia story found — type the film name in the story box");
           } else {
             showToast("Downloaded & saved song & singer info offline");
           }
@@ -1488,10 +1574,51 @@
         '<button type="button" class="btn btn-xs btn-secondary" id="btnSaveStoryTxt">Save .txt</button>' +
         '<button type="button" class="btn btn-xs btn-secondary" id="btnStoryWeb">Search Web</button>' +
         '<button type="button" class="btn btn-xs btn-ghost" id="btnStoryViewHistory">History</button>' +
+        (story.fetchedAt ? '<button type="button" class="btn btn-xs btn-ghost" id="btnClearStory">Clear story</button>' : "") +
         (story.fetchedAt ? '<span class="mini-tag has-lyrics">Saved offline ✓</span>' : "");
       container.appendChild(bar);
 
+      if (!isLoading && story.noInfo && story.fetchedAt) {
+        const note = document.createElement("div");
+        note.className = "story-empty-note";
+        note.textContent = "No info found for this song. Type the film name below to try again.";
+        container.appendChild(note);
+      }
+
+      if (!isLoading && !story.songSummary && !story.artistSummary && !story.filmSummary) {
+        const filmRow = document.createElement("div");
+        filmRow.className = "story-film-row";
+        filmRow.innerHTML =
+          '<input id="storyFilmInput" class="lyrics-search-input" type="text" placeholder="Film or album name, e.g. Aradhana" />' +
+          '<button type="button" class="btn btn-xs btn-secondary" id="btnStoryFilmSearch">Search film</button>';
+        container.appendChild(filmRow);
+        const filmInput = filmRow.querySelector("#storyFilmInput");
+        const runFilmSearch = () => {
+          const f = filmInput.value.trim();
+          if (!f) {
+            showToast("Type a film or album name first", true);
+            return;
+          }
+          fetchSongAndArtistStory(track, false, f);
+        };
+        filmRow.querySelector("#btnStoryFilmSearch").addEventListener("click", runFilmSearch);
+        filmInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") runFilmSearch();
+        });
+      }
+
       bar.querySelector("#btnFetchStory").disabled = isLoading;
+      const clearBtn = bar.querySelector("#btnClearStory");
+      if (clearBtn) {
+        clearBtn.addEventListener("click", async () => {
+          track.story = { fetchedAt: Date.now(), noInfo: true, cleared: true };
+          await saveTrackRecordSafe(track);
+          await syncStoryToLinkedFolder(track);
+          renderStoryPanel();
+          if (state.currentTrackId === track.id) renderNowPlaying();
+          showToast("Story cleared");
+        });
+      }
       bar.querySelector("#btnFetchStory").addEventListener("click", () => fetchSongAndArtistStory(track, false));
       bar.querySelector("#btnSaveStoryTxt").addEventListener("click", async () => {
         const res = await saveLyricsFile(track, " - Info.txt", exportStoryToTxt(track), true);
@@ -1532,6 +1659,22 @@
           : "");
       container.appendChild(songCard);
 
+      // About the Film Card (soundtrack found from the song name)
+      if (story.filmName) {
+        const filmCard = document.createElement("div");
+        filmCard.className = "story-card";
+        filmCard.innerHTML =
+          '<span class="story-card-label">About the Film</span>' +
+          '<h4 class="story-card-title">' + escapeHtml(story.filmName) + "</h4>" +
+          '<p class="story-card-text">' +
+          escapeHtml(story.filmSummary || "No film article found on Wikipedia yet. Type the film name below to try again.") +
+          "</p>" +
+          (story.filmUrl
+            ? '<a class="story-source-link" href="' + escapeHtml(story.filmUrl) + '" target="_blank" rel="noopener">Read film article on Wikipedia ↗</a>'
+            : "");
+        container.appendChild(filmCard);
+      }
+
       // About the Singer / Artist Card
       const artistCard = document.createElement("div");
       artistCard.className = "story-card";
@@ -1543,7 +1686,7 @@
         '<div class="story-artist-header">' +
         thumbHtml +
         '<h4 class="story-card-title">' +
-        escapeHtml(track.artist || "Unknown Artist") +
+        escapeHtml(track.artist || story.filmSinger || "Unknown Artist") +
         "</h4>" +
         "</div>" +
         '<p class="story-card-text">' +
@@ -2476,11 +2619,13 @@
       statusEl.textContent = 'Searching LRCLIB for "' + q + '"...';
       resultsEl.innerHTML = "";
       try {
-        const resp = await fetch(
-          "https://lrclib.net/api/search?q=" + encodeURIComponent(q)
-        );
-        if (!resp.ok) throw new Error("HTTP " + resp.status);
-        const data = await resp.json();
+        let data = [];
+        for (const attempt of uniqueQueries([q, cleanSongTitle(q)])) {
+          const resp = await fetch("https://lrclib.net/api/search?q=" + encodeURIComponent(attempt));
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          data = await resp.json();
+          if (Array.isArray(data) && data.length) break;
+        }
         if (!Array.isArray(data) || data.length === 0) {
           statusEl.textContent = "No lyrics found on LRCLIB. Try editing the query or click Web.";
           return;
@@ -2533,7 +2678,7 @@
     function openLyricsSearchModal() {
       const track = getCurrentTrack();
       const defaultQ = track
-        ? (track.title + (track.artist && track.artist !== "Unknown Artist" ? " " + track.artist : "")).trim()
+        ? (cleanSongTitle(track.title) + (track.artist && track.artist !== "Unknown Artist" ? " " + track.artist : "")).trim()
         : "";
       $("lyricsSearchQueryInput").value = defaultQ;
       $("lyricsSearchStatus").textContent = defaultQ
@@ -2899,6 +3044,11 @@
         btn.addEventListener("click", () => setMobileView(btn.dataset.mobileView));
       });
       $("mobileMiniTap").addEventListener("click", () => setMobileView("player"));
+      $("topbarMore").addEventListener("click", (event) => {
+        if (event.target instanceof Element && event.target.closest("button")) {
+          $("topbarMore").open = false;
+        }
+      });
       $("btnMiniPlayPause").addEventListener("click", togglePlayPause);
       $("btnMiniPrev").addEventListener("click", playPrev);
       $("btnMiniNext").addEventListener("click", () => playNext(false));
@@ -3663,6 +3813,22 @@
         renderControlsState();
         renderStoryPanel();
         persistState();
+      });
+      $("lyricsModeTabs").addEventListener("keydown", (event) => {
+        const tabs = ["btnLyricsModeSynced", "btnLyricsModePlain", "btnLyricsModeStory"].map($);
+        const focusedIndex = tabs.indexOf(document.activeElement);
+        if (focusedIndex < 0) return;
+
+        let nextIndex;
+        if (event.key === "ArrowRight") nextIndex = (focusedIndex + 1) % tabs.length;
+        else if (event.key === "ArrowLeft") nextIndex = (focusedIndex - 1 + tabs.length) % tabs.length;
+        else if (event.key === "Home") nextIndex = 0;
+        else if (event.key === "End") nextIndex = tabs.length - 1;
+        else return;
+
+        event.preventDefault();
+        tabs[nextIndex].focus();
+        tabs[nextIndex].click();
       });
       $("btnOpenStoryTab").addEventListener("click", () => {
         state.lyricsVisible = true;

@@ -1,8 +1,9 @@
-const CACHE_NAME = "bharat-player-v16";
+const CACHE_NAME = "bharat-player-v56";
 const ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
+  "./deck-light.css",
   "./manifest.webmanifest",
   "./icon.svg",
   "./js/lrc-parser.js",

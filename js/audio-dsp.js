@@ -86,6 +86,8 @@
     let ctx = null;
     let source = null;
     let analyser = null;
+    let vuAnalyserL = null;
+    let vuAnalyserR = null;
     let eqFilters = [];
     let subBassFilter = null;
     let clarityFilter = null;
@@ -225,12 +227,26 @@
         compressor.connect(analyser);
         analyser.connect(ctx.destination);
 
+        // Stereo taps for the VU meters: same post-DSP signal, split into L and R
+        const vuSplitter = ctx.createChannelSplitter(2);
+        vuAnalyserL = ctx.createAnalyser();
+        vuAnalyserR = ctx.createAnalyser();
+        vuAnalyserL.fftSize = 512;
+        vuAnalyserR.fftSize = 512;
+        vuAnalyserL.smoothingTimeConstant = 0;
+        vuAnalyserR.smoothingTimeConstant = 0;
+        compressor.connect(vuSplitter);
+        vuSplitter.connect(vuAnalyserL, 0);
+        vuSplitter.connect(vuAnalyserR, 1);
+
         initialized = true;
         applyNodes();
         return true;
       } catch (_err) {
         initialized = false;
         analyser = null;
+        vuAnalyserL = null;
+        vuAnalyserR = null;
         return false;
       }
     }
@@ -325,12 +341,22 @@
       return analyser;
     }
 
-    return {
+    // Returns { left, right } AnalyserNodes for the VU meters, or null before the graph exists
+    function getStereoAnalysers() {
+      return vuAnalyserL && vuAnalyserR ? { left: vuAnalyserL, right: vuAnalyserR } : null;
+    }
+
+    const api = {
       resume,
       applySettings,
       getSettings,
       getAnalyserNode,
+      getStereoAnalysers,
     };
+
+    // Expose the live instance so the VU meters (loaded separately) can find it
+    global.SonoraDspActive = api;
+    return api;
   }
 
   global.SonoraDsp = {

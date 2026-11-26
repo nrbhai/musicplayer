@@ -58,13 +58,13 @@
           </svg>
           <span>Add Files</span>
         </button>
-        <button id="btnAddFolder" class="btn btn-secondary" type="button" title="Import an entire music folder">
+        <button id="btnAddFolder" class="btn btn-secondary" type="button" aria-label="Add Folder" title="Import an entire music folder">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
           </svg>
           <span class="hide-sm">Add Folder</span>
         </button>
-        <button id="btnPcFolder" class="btn btn-secondary hidden" type="button" title="Stream directly from a PC folder without uploading or copying files">
+        <button id="btnPcFolder" class="btn btn-secondary hidden" type="button" aria-label="PC Folder" title="Stream directly from a PC folder without uploading or copying files">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="2" y="3" width="20" height="14" rx="2" />
             <line x1="8" y1="21" x2="16" y2="21" />
@@ -72,22 +72,34 @@
           </svg>
           <span class="hide-sm">PC Folder</span>
         </button>
-        <button id="btnFormatsInfo" class="btn btn-ghost" type="button" title="Check supported audio formats">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="10" />
-            <path d="M12 16v-4M12 8h.01" />
-          </svg>
-          <span class="hide-md">Formats</span>
-        </button>
-        <button id="btnBackupModal" class="btn btn-ghost" type="button" title="Export or import playlists, lyrics, and song info for porting to another PC">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
-          <span class="hide-md">Backup</span>
-        </button>
-        <button id="btnEqModal" class="btn btn-ghost" type="button" title="Equalizer &amp; Spatial Audio Effects">
+        <details id="topbarMore" class="topbar-more">
+          <summary class="btn btn-ghost topbar-more-trigger">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="5" cy="12" r="1" />
+              <circle cx="12" cy="12" r="1" />
+              <circle cx="19" cy="12" r="1" />
+            </svg>
+            <span>More</span>
+          </summary>
+          <div class="topbar-more-menu">
+            <button id="btnFormatsInfo" class="btn btn-ghost" type="button" aria-label="Formats" title="Check supported audio formats">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M12 16v-4M12 8h.01" />
+              </svg>
+              <span>Formats</span>
+            </button>
+            <button id="btnBackupModal" class="btn btn-ghost" type="button" aria-label="Backup" title="Export or import playlists, lyrics, and song info for porting to another PC">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span>Backup</span>
+            </button>
+          </div>
+        </details>
+        <button id="btnEqModal" class="btn btn-ghost" type="button" aria-label="EQ &amp; FX" title="Equalizer &amp; Spatial Audio Effects">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="4" y1="21" x2="4" y2="14" />
             <line x1="4" y1="10" x2="4" y2="3" />
@@ -101,7 +113,7 @@
           </svg>
           <span class="hide-sm">EQ &amp; FX</span>
         </button>
-        <button id="btnToggleLyrics" class="btn btn-ghost active" type="button" title="Toggle Lyrics Panel (L)">
+        <button id="btnToggleLyrics" class="btn btn-ghost active" type="button" aria-label="Lyrics" title="Toggle Lyrics Panel (L)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M9 18V5l12-2v13" />
             <circle cx="6" cy="18" r="3" />
@@ -147,13 +159,14 @@
         <section id="nowPlayingCard" class="now-playing panel" aria-label="Now Playing">
           <div class="np-deck-toolbar">
             <div class="deck-selector-group">
-              <label for="deckStyleSelect" class="deck-label">Animation</label>
-              <select id="deckStyleSelect" class="deck-select" aria-label="Player animation style">
-                <option value="vinyl-classic">Classic Vinyl</option>
-                <option value="vinyl-neon">Neon Vinyl</option>
-                <option value="cassette-retro">Retro Cassette</option>
-                <option value="cassette-chrome">Chrome Cassette</option>
+              <label for="deckStyleSelect" class="deck-label">Deck</label>
+              <select id="deckStyleSelect" class="deck-select">
+                <option value="vinyl-classic">Classic Vinyl Deck</option>
+                <option value="cassette-retro">Vintage Cassette</option>
+                <option value="cassette-chrome">Studio C-90 Cassette</option>
                 <option value="cassette-deck">Hi-Fi Tape Deck</option>
+                <option value="modern-digital">Modern Digital Deck</option>
+                <option value="vu-meters">VU Meters</option>
                 <option value="cover">Album Cover</option>
               </select>
               <button id="btnCycleDeckStyle" class="btn btn-xs btn-secondary" type="button" title="Switch animation style">
@@ -179,6 +192,7 @@
                     <div class="vinyl-sheen"></div>
                     <div class="vinyl-center-label">
                       <img id="vinylCenterImg" class="vinyl-center-img hidden" alt="" />
+                      <span class="vinyl-brand-mark" aria-hidden="true">SIDE A</span>
                       <div class="vinyl-spindle"></div>
                     </div>
                   </div>
@@ -200,7 +214,7 @@
                   <div class="cassette-label">
                     <div class="cassette-label-top">
                       <span class="cassette-brand-tag"></span>
-                      <span class="cassette-spec-tag">LOW NOISE · HIGH OUTPUT · C-90</span>
+                      <span class="cassette-spec-tag">NORMAL BIAS · 90 MIN</span>
                     </div>
                     <div class="cassette-label-body">
                       <span class="cassette-side-badge">A</span>
@@ -264,12 +278,28 @@
               </div>
 
               <!-- Clean Album Cover View -->
+              <!-- Modern Digital Deck (used by modern-digital) -->
+              <div class="deck-view deck-digital-view" aria-hidden="true">
+                <div class="digital-deck">
+                  <div class="digital-lcd">
+                    <div class="digital-lcd-top">
+                      <span class="digital-lcd-status"></span>
+                      <span class="digital-lcd-tag">24-BIT · HI-RES</span>
+                    </div>
+                    <div class="digital-eq"><span style="--i:0;--p:1.00"></span><span style="--i:1;--p:0.48"></span><span style="--i:2;--p:0.74"></span><span style="--i:3;--p:0.87"></span><span style="--i:4;--p:0.35"></span><span style="--i:5;--p:0.87"></span><span style="--i:6;--p:0.74"></span><span style="--i:7;--p:0.48"></span><span style="--i:8;--p:1.00"></span><span style="--i:9;--p:0.61"></span><span style="--i:10;--p:0.61"></span><span style="--i:11;--p:1.00"></span><span style="--i:12;--p:0.48"></span><span style="--i:13;--p:0.74"></span></div>
+                  </div>
+                  <div class="digital-disc-well"><div class="digital-disc"></div></div>
+                  <div class="digital-progress"><span class="digital-progress-fill"></span></div>
+                  <div class="digital-keys"><span></span><span></span><span></span><span></span></div>
+                </div>
+              </div>
+
               <div class="deck-view deck-cover-view">
                 <div class="cover-art-wrap" id="coverArtWrap">
                   <img id="coverArtImg" class="cover-art-img hidden" alt="Album cover art" />
                   <div id="coverArtFallback" class="cover-art-fallback" aria-hidden="true">
                     <div class="vinyl-disc">
-                      <div class="vinyl-label"></div>
+                      <div class="vinyl-label"><span>LP</span></div>
                     </div>
                   </div>
                 </div>
@@ -410,11 +440,11 @@
           <div id="trackList" class="track-list" role="list"></div>
 
           <div id="emptyTrackState" class="empty-state hidden">
-            <p class="empty-title">No tracks in this playlist</p>
-            <p class="empty-sub">Drag and drop MP3, WAV, FLAC, OGG, M4A, Opus, AIFF, or .lrc files here.</p>
+            <p class="empty-title">Start your library</p>
+            <p class="empty-sub">Add audio files or a folder to build your library, or load sample tracks to preview the player.</p>
             <div class="empty-actions">
-              <button id="btnEmptyAddFiles" class="btn btn-primary btn-sm" type="button">Add Audio Files</button>
-              <button id="btnEmptyLoadDemo" class="btn btn-secondary btn-sm" type="button">Load Sample Tracks</button>
+              <button id="btnEmptyAddFiles" class="btn btn-primary btn-sm" type="button">Add Music</button>
+              <button id="btnEmptyLoadDemo" class="btn btn-secondary btn-sm" type="button">Preview Samples</button>
             </div>
           </div>
         </section>
@@ -423,10 +453,10 @@
       <!-- Right Panel: Lyrics & Lyrics Options -->
       <aside id="lyricsPanel" class="lyrics-panel panel" aria-label="Lyrics">
         <div class="panel-header">
-          <div class="lyrics-mode-tabs" role="tablist" aria-label="Lyrics and Story tabs">
-            <button id="btnLyricsModeSynced" class="tab-btn active" type="button" role="tab" aria-selected="true">Synced</button>
-            <button id="btnLyricsModePlain" class="tab-btn" type="button" role="tab" aria-selected="false">Plain</button>
-            <button id="btnLyricsModeStory" class="tab-btn" type="button" role="tab" aria-selected="false">Story</button>
+          <div id="lyricsModeTabs" class="lyrics-mode-tabs" role="tablist" aria-label="Lyrics and Story tabs">
+            <button id="btnLyricsModeSynced" class="tab-btn active" type="button" role="tab" aria-selected="true" aria-controls="lyricsBody" tabindex="0">Synced</button>
+            <button id="btnLyricsModePlain" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="lyricsBody" tabindex="-1">Plain</button>
+            <button id="btnLyricsModeStory" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="storyBody" tabindex="-1">Story</button>
           </div>
 
           <div class="lyrics-header-actions">
@@ -507,12 +537,45 @@
         </div>
 
         <!-- Lyrics Display Body -->
-        <div id="lyricsBody" class="lyrics-body font-md"></div>
+        <div id="lyricsBody" class="lyrics-body font-md" role="tabpanel" aria-labelledby="btnLyricsModeSynced" tabindex="0"></div>
 
         <!-- Song & Singer Story / History Panel -->
-        <div id="storyBody" class="story-body hidden"></div>
+        <div id="storyBody" class="story-body hidden" role="tabpanel" aria-labelledby="btnLyricsModeStory" tabindex="0"></div>
       </aside>
     </main>
+
+    <!-- Mobile Mini Player + Bottom Navigation (Android / Mobile <= 760px) -->
+    <div id="mobileMiniBar" class="mobile-mini-bar" aria-label="Mini player">
+      <button class="mini-info" id="mobileMiniTap" type="button">
+        <span id="miniTrackTitle" class="mini-title">No track selected</span>
+        <span id="miniTrackArtist" class="mini-artist">Tap to open player</span>
+      </button>
+      <button id="btnMiniPrev" class="btn btn-icon btn-sm" type="button" aria-label="Previous">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" /></svg>
+      </button>
+      <button id="btnMiniPlayPause" class="btn btn-play btn-mini-play" type="button" aria-label="Play or pause">
+        <svg id="miniPlayIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4" /></svg>
+        <svg id="miniPauseIcon" class="hidden" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>
+      </button>
+      <button id="btnMiniNext" class="btn btn-icon btn-sm" type="button" aria-label="Next">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z" /></svg>
+      </button>
+    </div>
+
+    <nav id="mobileNavBar" class="mobile-nav-bar" aria-label="Mobile sections">
+      <button type="button" class="mobile-nav-btn active" data-mobile-view="player" aria-pressed="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
+        <span>Player</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-mobile-view="library" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+        <span>Playlists</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-mobile-view="lyrics" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        <span>Lyrics</span>
+      </button>
+    </nav>
   </div>
 
   <!-- Global Drag & Drop Overlay -->
@@ -805,39 +868,6 @@
       </div>
     </div>
   </div>
-
-  <!-- Mobile Mini Player + Bottom Navigation (Android / Mobile <= 760px) -->
-  <div id="mobileMiniBar" class="mobile-mini-bar" aria-label="Mini player">
-    <div class="mini-info" id="mobileMiniTap">
-      <span id="miniTrackTitle" class="mini-title">No track selected</span>
-      <span id="miniTrackArtist" class="mini-artist">Tap to open player</span>
-    </div>
-    <button id="btnMiniPrev" class="btn btn-icon btn-sm" type="button" aria-label="Previous">
-      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" /></svg>
-    </button>
-    <button id="btnMiniPlayPause" class="btn btn-play btn-mini-play" type="button" aria-label="Play or pause">
-      <svg id="miniPlayIcon" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4" /></svg>
-      <svg id="miniPauseIcon" class="hidden" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>
-    </button>
-    <button id="btnMiniNext" class="btn btn-icon btn-sm" type="button" aria-label="Next">
-      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z" /></svg>
-    </button>
-  </div>
-
-  <nav id="mobileNavBar" class="mobile-nav-bar" aria-label="Mobile sections">
-    <button type="button" class="mobile-nav-btn active" data-mobile-view="player">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
-      <span>Player</span>
-    </button>
-    <button type="button" class="mobile-nav-btn" data-mobile-view="library">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-      <span>Playlists</span>
-    </button>
-    <button type="button" class="mobile-nav-btn" data-mobile-view="lyrics">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-      <span>Lyrics</span>
-    </button>
-  </nav>
 
   <!-- Hidden Inputs & Audio Element -->
   <input
