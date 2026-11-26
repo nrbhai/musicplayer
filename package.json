@@ -1,0 +1,50 @@
+{
+  "name": "bharat-music-player",
+  "version": "1.0.0",
+  "description": "Bharat Music Player — universal audio, playlist, lyrics, and spatial DSP music player",
+  "main": "electron/main.js",
+  "scripts": {
+    "serve": "node server.js",
+    "start": "electron .",
+    "build:win": "electron-builder --win portable",
+    "build:win-dir": "electron-builder --win dir",
+    "build:win-nsis": "electron-builder --win nsis",
+    "build:mac": "electron-builder --mac"
+  },
+  "build": {
+    "appId": "com.bharat.musicplayer",
+    "productName": "Bharat Music Player",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "index.html",
+      "styles.css",
+      "manifest.webmanifest",
+      "icon.svg",
+      "sw.js",
+      "local-media-api.js",
+      "js/**/*",
+      "electron/**/*"
+    ],
+    "win": {
+      "icon": "electron/icon.png",
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "Bharat-Music-Player-Portable.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^35.1.2",
+    "electron-builder": "^26.0.12"
+  }
+}
