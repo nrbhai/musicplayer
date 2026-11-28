@@ -1,29 +1,36 @@
 {
-  "name": "bharat-music-player",
+  "name": "soundaris",
   "version": "1.0.0",
-  "description": "Bharat Music Player — universal audio, playlist, lyrics, and spatial DSP music player",
+  "description": "SoundAris — Your companion for quality music. Universal audio player with playlists, lyrics, and spatial DSP.",
   "main": "electron/main.js",
   "scripts": {
     "serve": "node server.js",
     "start": "electron .",
-    "build:win": "electron-builder --win portable",
+    "build:win": "electron-builder --win nsis",
     "build:win-dir": "electron-builder --win dir",
-    "build:win-nsis": "electron-builder --win nsis",
-    "build:mac": "electron-builder --mac"
+    "build:mac": "electron-builder --mac",
+    "build:win-portable": "electron-builder --win portable",
+    "build:web": "node scripts/build-web.mjs",
+    "deploy:web": "npm run build:web && npx wrangler pages deploy dist-web --project-name soundaris --branch main --commit-dirty=true"
   },
   "build": {
     "appId": "com.bharat.musicplayer",
-    "productName": "Bharat Music Player",
+    "productName": "SoundAris",
     "directories": {
       "output": "dist"
     },
     "files": [
       "index.html",
+      "legal.css",
+      "disclaimer.html",
+      "privacy.html",
       "styles.css",
       "manifest.webmanifest",
-      "icon.svg",
+      "tricolour-wave.svg",
       "sw.js",
       "local-media-api.js",
+      "fonts/**/*",
+      "icons/**/*",
       "js/**/*",
       "electron/**/*"
     ],
@@ -32,7 +39,7 @@
       "signAndEditExecutable": false,
       "target": [
         {
-          "target": "portable",
+          "target": "nsis",
           "arch": [
             "x64"
           ]
@@ -40,11 +47,21 @@
       ]
     },
     "portable": {
-      "artifactName": "Bharat-Music-Player-Portable.exe"
+      "artifactName": "SoundAris-Portable.exe"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SoundAris",
+      "artifactName": "SoundAris-Setup.exe"
     }
   },
   "devDependencies": {
     "electron": "^35.1.2",
-    "electron-builder": "^26.0.12"
+    "electron-builder": "^26.0.12",
+    "hls.js": "^1.7.4"
   }
 }

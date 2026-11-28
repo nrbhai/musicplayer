@@ -335,7 +335,7 @@
     }
   }
 
-  global.SonoraMetadata = {
+  global.SoundArisMetadata = {
     extractMetadata,
     parseFilenameMetadata,
     parseId3v2,

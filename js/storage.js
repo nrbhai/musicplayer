@@ -5,7 +5,6 @@
   const DB_VERSION = 1;
   const STORE_TRACKS = "tracks";
   const STATE_KEY = "sonora_player_state_v1";
-  const DEMO_OVERRIDES_KEY = "sonora_demo_overrides_v1";
   const PENDING_BACKUP_KEY = "sonora_pending_backup_v1";
 
   let dbPromise = null;
@@ -124,21 +123,6 @@
     }
   }
 
-  function saveDemoOverrides(overrides) {
-    try {
-      localStorage.setItem(DEMO_OVERRIDES_KEY, JSON.stringify(overrides));
-    } catch (_err) {}
-  }
-
-  function loadDemoOverrides() {
-    try {
-      const raw = localStorage.getItem(DEMO_OVERRIDES_KEY);
-      return raw ? JSON.parse(raw) : {};
-    } catch (_err) {
-      return {};
-    }
-  }
-
   function savePendingBackup(data) {
     try {
       if (!data) localStorage.removeItem(PENDING_BACKUP_KEY);
@@ -155,15 +139,13 @@
     }
   }
 
-  global.SonoraStorage = {
+  global.SoundArisStorage = {
     saveTrackRecord,
     loadAllTrackRecords,
     deleteTrackRecord,
     clearTrackRecords,
     saveAppState,
     loadAppState,
-    saveDemoOverrides,
-    loadDemoOverrides,
     savePendingBackup,
     loadPendingBackup,
   };

@@ -16,6 +16,7 @@ const MIME_TYPES = {
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".woff2": "font/woff2",
   ".ico": "image/x-icon",
 };
 
@@ -45,7 +46,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  console.log("Bharat Music Player local server running:");
+  console.log("SoundAris local server running:");
   console.log("  Local:   http://localhost:" + PORT);
   const nets = os.networkInterfaces();
   for (const list of Object.values(nets)) {

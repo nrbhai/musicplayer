@@ -54,10 +54,11 @@
 
   const DECK_STYLES = [
     "vinyl-classic",
-    "vinyl-neon",
     "cassette-retro",
     "cassette-chrome",
     "cassette-deck",
+    "modern-digital",
+    "vu-meters",
     "cover",
   ];
 
@@ -67,8 +68,13 @@
 
   const LYRICS_EXTENSIONS = new Set([".lrc", ".txt"]);
 
+  // While the Now Playing card is in the pop-out mini-player (js/layout.js), its elements live in
+  // that window's document, so look there too.
   function $(id) {
-    return document.getElementById(id);
+    return (
+      document.getElementById(id) ||
+      (global.soundarisPipDocument ? global.soundarisPipDocument.getElementById(id) : null)
+    );
   }
 
   function formatTime(seconds) {
@@ -139,8 +145,8 @@
 
   function createApp() {
     const audio = $("audioPlayer");
-    const dsp = global.SonoraDsp.createAudioDsp(audio);
-    const visualizer = global.SonoraVisualizer.createVisualizer($("visualizerCanvas"), audio, dsp);
+    const dsp = global.SoundArisDsp.createAudioDsp(audio);
+    const visualizer = global.SoundArisVisualizer.createVisualizer($("visualizerCanvas"), audio, dsp);
     const formatSupport = probeFormatSupport(audio);
 
     const state = {
@@ -218,12 +224,16 @@
     }
 
     function persistState() {
-      global.SonoraStorage.saveAppState({
+      global.SoundArisStorage.saveAppState({
         playlists: state.playlists.filter((p) => !p.system),
         allOrder: getPlaylist("all").trackIds,
         playHistory: state.playHistory.slice(0, 100),
         activePlaylistId: state.activePlaylistId,
-        currentTrackId: state.currentTrackId,
+        // A radio station is never restored at startup; remember the last song instead.
+        currentTrackId:
+          state.currentTrackId && String(state.currentTrackId).startsWith("radio:")
+            ? state.lastSongId || null
+            : state.currentTrackId,
         shuffle: state.shuffle,
         repeat: state.repeat,
         volume: state.volume,
@@ -298,21 +308,6 @@
     }
 
     function renderFormatSupport() {
-      const chips = $("formatSupportChips");
-      chips.innerHTML = "";
-      for (const fmt of formatSupport) {
-        const chip = document.createElement("span");
-        chip.className = "format-chip " + (fmt.support === "no" ? "unsupported" : "supported");
-        chip.textContent = fmt.name.split(" ")[0];
-        chip.title =
-          fmt.name +
-          " (" +
-          fmt.extensions.join(", ") +
-          "): " +
-          (fmt.support === "no" ? "Not natively supported" : "Supported (" + fmt.support + ")");
-        chips.appendChild(chip);
-      }
-
       const tbody = $("formatsTableBody");
       tbody.innerHTML = "";
       for (const fmt of formatSupport) {
@@ -393,6 +388,26 @@
           renderPlaylists();
           renderTrackList();
         });
+
+        // Drop target for songs dragged from the track list
+        const acceptsSongs = !pl.system || pl.id === "favorites";
+        if (acceptsSongs) {
+          btn.dataset.dropTarget = "1";
+          btn.addEventListener("dragover", (e) => {
+            if (!state.dragTrackId) return;
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+            btn.classList.add("drop-target");
+          });
+          btn.addEventListener("dragleave", () => btn.classList.remove("drop-target"));
+          btn.addEventListener("drop", (e) => {
+            if (!state.dragTrackId) return;
+            e.preventDefault();
+            e.stopPropagation();
+            btn.classList.remove("drop-target");
+            dropSongOnPlaylist(state.dragTrackId, pl);
+          });
+        }
         container.appendChild(btn);
       }
     }
@@ -402,21 +417,39 @@
       $("activePlaylistTitle").textContent = pl.name;
       $("btnRenamePlaylist").classList.toggle("hidden", Boolean(pl.system));
       $("btnDeletePlaylist").classList.toggle("hidden", Boolean(pl.system));
-      $("btnClearPlaylist").textContent =
-        pl.id === "all"
-          ? "Clear Library"
-          : pl.id === "favorites"
-            ? "Clear Favorites"
-            : pl.id === "history"
-              ? "Clear History"
-              : "Empty Playlist";
+      // Sample songs go into the library, so offer them only on All Tracks
+      const clearBtn = $("btnClearPlaylist");
+      if (pl.id === "all") {
+        clearBtn.textContent = "Clear Library";
+        clearBtn.title = "Remove every song from the player (files on your PC are not deleted)";
+      } else if (pl.id === "favorites") {
+        clearBtn.textContent = "Clear Favorites";
+        clearBtn.title = "Un-favourite all songs";
+      } else if (pl.id === "history") {
+        clearBtn.textContent = "Clear History";
+        clearBtn.title = "Forget the recently played list";
+      } else {
+        clearBtn.textContent = "Remove All Songs";
+        clearBtn.title = "Take every song out of this playlist. The playlist and your songs in All Tracks stay";
+      }
 
       const visible = getVisibleTracks();
-      $("activePlaylistCount").textContent = visible.length + (visible.length === 1 ? " track" : " tracks");
+      const totalSecs = visible.reduce((sum, t) => sum + (t.duration || 0), 0);
+      const totalLabel = formatTotalDuration(totalSecs);
+      $("activePlaylistCount").textContent =
+        visible.length + (visible.length === 1 ? " song" : " songs") + (totalLabel ? " · " + totalLabel : "");
+
+      // Save as Playlist: for built-in views and search results (custom playlists are already playlists)
+      $("btnSaveAsPlaylist").classList.toggle("hidden", !(pl.system || state.searchQuery.trim()));
+      $("btnSavePlaylistFile").disabled = visible.length === 0;
+
+      // Songs can be dragged onto a sidebar playlist from any view; reordering only where order matters
+      const canReorder = !state.searchQuery && pl.id !== "favorites" && pl.id !== "history";
 
       const listEl = $("trackList");
       const emptyEl = $("emptyTrackState");
       listEl.innerHTML = "";
+      listEl.classList.toggle("can-reorder", canReorder);
 
       if (visible.length === 0) {
         emptyEl.classList.remove("hidden");
@@ -428,10 +461,11 @@
         const row = document.createElement("div");
         row.className = "track-row" + (track.id === state.currentTrackId ? " active" : "");
         row.setAttribute("role", "listitem");
-        row.draggable = !state.searchQuery && pl.id !== "favorites" && pl.id !== "history";
+        row.draggable = true;
+        row.title = canReorder ? "Drag to reorder, or drop on a playlist in the sidebar" : "Drag onto a playlist in the sidebar to add it";
         row.dataset.trackId = track.id;
 
-        const parsedLyrics = global.SonoraLrc.parseLyrics(track.lyricsRaw || "");
+        const parsedLyrics = global.SoundArisLrc.parseLyrics(track.lyricsRaw || "");
         const lyricTag = parsedLyrics.lines.length > 0
           ? '<span class="mini-tag has-lyrics">' + (parsedLyrics.synced ? "LRC" : "TXT") + "</span>"
           : "";
@@ -449,8 +483,8 @@
           escapeHtml(track.title) +
           "</div>" +
           '<div class="track-row-sub">' +
-          escapeHtml(track.artist) +
-          (track.album ? " · " + escapeHtml(track.album) : "") +
+          '<span class="track-row-artist">' + escapeHtml(track.artist) + "</span>" +
+          (track.album ? '<span class="track-row-album"> · ' + escapeHtml(track.album) + "</span>" : "") +
           "</div>" +
           "</div>" +
           '<div class="track-tags">' +
@@ -483,7 +517,7 @@
 
         const rmBtn = createRowActionButton(
           pl.system && pl.id === "all" ? "Delete Track" : "Remove from Playlist",
-          "track-action-btn",
+          "track-action-btn track-remove-btn",
           '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>',
           () => removeTrackFromActiveView(track.id)
         );
@@ -497,30 +531,46 @@
           playTrackById(track.id, true);
         });
 
-        // Drag-to-reorder within playlist
-        row.addEventListener("dragstart", () => {
+        // Drag: reorder inside the list (line shows where it lands) or drop on a sidebar playlist
+        const clearDropMarks = () =>
+          document.querySelectorAll(".drop-before, .drop-after, .drop-target").forEach((el) =>
+            el.classList.remove("drop-before", "drop-after", "drop-target")
+          );
+        row.addEventListener("dragstart", (e) => {
           state.dragTrackId = track.id;
           row.classList.add("dragging");
+          document.body.classList.add("is-dragging-song");
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = "copyMove";
+            // Firefox only starts a drag when some data is set
+            e.dataTransfer.setData("text/plain", track.title + " - " + track.artist);
+          }
         });
         row.addEventListener("dragend", () => {
           state.dragTrackId = null;
           row.classList.remove("dragging");
-          listEl.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
+          document.body.classList.remove("is-dragging-song");
+          clearDropMarks();
         });
         row.addEventListener("dragover", (e) => {
-          if (!state.dragTrackId || state.dragTrackId === track.id) return;
+          if (!canReorder || !state.dragTrackId || state.dragTrackId === track.id) return;
           e.preventDefault();
-          row.classList.add("drag-over");
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+          const rect = row.getBoundingClientRect();
+          const after = e.clientY > rect.top + rect.height / 2;
+          row.classList.toggle("drop-after", after);
+          row.classList.toggle("drop-before", !after);
         });
         row.addEventListener("dragleave", () => {
-          row.classList.remove("drag-over");
+          row.classList.remove("drop-before", "drop-after");
         });
         row.addEventListener("drop", (e) => {
-          if (!state.dragTrackId || state.dragTrackId === track.id) return;
+          if (!canReorder || !state.dragTrackId || state.dragTrackId === track.id) return;
           e.preventDefault();
           e.stopPropagation();
-          row.classList.remove("drag-over");
-          reorderInActivePlaylist(state.dragTrackId, track.id);
+          const after = row.classList.contains("drop-after");
+          clearDropMarks();
+          reorderInActivePlaylist(state.dragTrackId, track.id, after);
         });
 
         listEl.appendChild(row);
@@ -540,16 +590,38 @@
       return btn;
     }
 
-    function reorderInActivePlaylist(sourceId, targetId) {
+    // Move sourceId to just before (or after) targetId in the active playlist
+    function reorderInActivePlaylist(sourceId, targetId, placeAfter) {
       const pl = getPlaylist(state.activePlaylistId);
-      if (pl.id === "favorites") return;
+      if (pl.id === "favorites" || pl.id === "history") return;
       const fromIdx = pl.trackIds.indexOf(sourceId);
-      const toIdx = pl.trackIds.indexOf(targetId);
-      if (fromIdx < 0 || toIdx < 0) return;
+      if (fromIdx < 0 || pl.trackIds.indexOf(targetId) < 0) return;
       pl.trackIds.splice(fromIdx, 1);
+      const toIdx = pl.trackIds.indexOf(targetId) + (placeAfter ? 1 : 0);
       pl.trackIds.splice(toIdx, 0, sourceId);
       persistState();
       renderTrackList();
+    }
+
+    // Song dropped on a sidebar playlist: add it (custom) or favourite it (Favorites)
+    function dropSongOnPlaylist(trackId, pl) {
+      const track = state.trackMap.get(trackId);
+      if (!track || !pl) return;
+      if (pl.id === "favorites") {
+        if (!track.favorite) toggleFavorite(trackId);
+        showToast('"' + track.title + '" added to Favorites');
+        return;
+      }
+      if (pl.system) return;
+      if (pl.trackIds.includes(trackId)) {
+        showToast('"' + track.title + '" is already in ' + pl.name);
+        return;
+      }
+      pl.trackIds.push(trackId);
+      persistState();
+      renderPlaylists();
+      if (state.activePlaylistId === pl.id) renderTrackList();
+      showToast('Added "' + track.title + '" to ' + pl.name);
     }
 
     function applyDeckStyle(styleName) {
@@ -575,7 +647,9 @@
       state.mobileView = view;
       document.body.setAttribute("data-mobile-view", view);
       document.querySelectorAll("#mobileNavBar .mobile-nav-btn").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.mobileView === view);
+        const selected = btn.dataset.mobileView === view;
+        btn.classList.toggle("active", selected);
+        btn.setAttribute("aria-pressed", String(selected));
       });
     }
 
@@ -590,13 +664,13 @@
         if (track.coverUrl && !track.coverUrl.startsWith("blob:")) {
           artwork.push({ src: track.coverUrl, sizes: "320x320", type: "image/svg+xml" });
         } else {
-          artwork.push({ src: "icon.svg", sizes: "512x512", type: "image/svg+xml" });
+          artwork.push({ src: "icons/icon-512.png", sizes: "512x512", type: "image/png" });
         }
         if (typeof global.MediaMetadata === "function") {
           navigator.mediaSession.metadata = new global.MediaMetadata({
             title: track.title,
             artist: track.artist || "Unknown Artist",
-            album: track.album || "Bharat Music Player",
+            album: track.album || "SoundAris",
             artwork,
           });
         }
@@ -626,6 +700,13 @@
       const track = getCurrentTrack();
       const card = $("nowPlayingCard");
       card.classList.toggle("playing", state.isPlaying && Boolean(track));
+      const live = isRadioTrack(track);
+      card.classList.toggle("is-live", live);
+      $("speedSelect").disabled = live;
+      // Live radio: the position bar is inert (kept visible, full, in its usual colour).
+      $("seekBar").setAttribute("aria-disabled", String(live));
+      $("seekBar").tabIndex = live ? -1 : 0;
+      $("lyricsToolbar").classList.toggle("is-disabled", live);
 
       if (!track) {
         $("trackTitle").textContent = "No track selected";
@@ -635,7 +716,7 @@
         $("trackMetaExtra").textContent = "Select or drop a track";
         $("miniTrackTitle").textContent = "No track selected";
         $("miniTrackArtist").textContent = "Tap to open player";
-        $("cassetteLabelTitle").textContent = "BHARAT MIX";
+        $("cassetteLabelTitle").textContent = "SOUNDARIS MIX";
         $("cassetteLabelArtist").textContent = "SIDE A · 90 MIN";
         $("tapeCounter").textContent = "00:00";
         updateCassetteTapePhysics(0, 0);
@@ -654,6 +735,42 @@
         return;
       }
 
+      if (live) {
+        const st = track.station;
+        const np = track.nowPlaying;
+        const song = np && (np.title || np.artist) ? (np.artist ? np.artist + " — " : "") + (np.title || "") : "";
+        $("trackTitle").textContent = st.name;
+        $("trackArtist").textContent = song ? "Now playing: " + song : st.tagline;
+        $("trackAlbum").textContent = st.location;
+        $("trackFormatBadge").textContent = "LIVE";
+        $("trackMetaExtra").textContent =
+          st.codec + " · " + st.bitrate + " kbps" + (state.isPlaying && state.radioBuffering ? " · Connecting…" : "");
+        $("miniTrackTitle").textContent = st.name;
+        $("miniTrackArtist").textContent = song || st.tagline;
+        $("cassetteLabelTitle").textContent = st.name;
+        $("cassetteLabelArtist").textContent = "LIVE · " + st.codec + " " + st.bitrate + "K";
+        $("npStoryTeaser").textContent = st.description;
+        $("coverArtImg").src = track.coverUrl;
+        $("coverArtImg").classList.remove("hidden");
+        $("coverArtFallback").classList.add("hidden");
+        $("vinylCenterImg").src = track.coverUrl;
+        $("vinylCenterImg").classList.remove("hidden");
+        $("btnFavoriteCurrent").classList.toggle("favorited", Boolean(track.favorite));
+        if (!state.isPlaying || track._t0 == null) $("currentTime").textContent = formatTime(0);
+        $("totalTime").textContent = "LIVE";
+        $("seekBar").value = 1000;
+        updateMediaSession({
+          title: song && np.title ? np.title : st.name,
+          artist: song ? (np.artist ? np.artist + " · " : "") + st.name : st.tagline,
+          album: st.name,
+          coverUrl: track.coverUrl,
+        });
+        renderPlayStateIcons();
+        renderLyrics();
+        renderStoryPanel();
+        return;
+      }
+
       $("trackTitle").textContent = track.title;
       $("trackArtist").textContent = track.artist || "Unknown Artist";
       $("trackAlbum").textContent = track.album || "";
@@ -664,7 +781,7 @@
       $("cassetteLabelArtist").textContent = (track.artist || "Unknown") + " · " + (track.format || "TAPE");
       updateCassetteTapePhysics(audio.currentTime || 0, track.duration || audio.duration || 0);
 
-      const parsedLyrics = global.SonoraLrc.parseLyrics(track.lyricsRaw || "");
+      const parsedLyrics = global.SoundArisLrc.parseLyrics(track.lyricsRaw || "");
       $("trackMetaExtra").textContent = parsedLyrics.synced
         ? "Synced LRC Lyrics"
         : parsedLyrics.lines.length > 0
@@ -710,6 +827,7 @@
           navigator.mediaSession.playbackState = state.isPlaying ? "playing" : "paused";
         } catch (_err) {}
       }
+      syncRadio();
     }
 
     function renderControlsState() {
@@ -728,6 +846,19 @@
       $("btnLyricsModeSynced").classList.toggle("active", state.lyricsMode === "synced");
       $("btnLyricsModePlain").classList.toggle("active", state.lyricsMode === "plain");
       $("btnLyricsModeStory").classList.toggle("active", state.lyricsMode === "story");
+      const selectedLyricsTab =
+        state.lyricsMode === "plain"
+          ? "btnLyricsModePlain"
+          : state.lyricsMode === "story"
+            ? "btnLyricsModeStory"
+            : "btnLyricsModeSynced";
+      ["btnLyricsModeSynced", "btnLyricsModePlain", "btnLyricsModeStory"].forEach((id) => {
+        const tab = $(id);
+        const selected = id === selectedLyricsTab;
+        tab.setAttribute("aria-selected", String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+      });
+      $("lyricsBody").setAttribute("aria-labelledby", selectedLyricsTab);
 
       const isStory = state.lyricsMode === "story";
       $("lyricsToolbar").classList.toggle("hidden", isStory);
@@ -821,10 +952,24 @@
         return;
       }
 
+      if (isRadioTrack(track)) {
+        $("lyricsOffsetValue").textContent = "0.0s";
+        updateLyricsSearchUI();
+        const np = track.nowPlaying;
+        const song = np && np.title ? (np.artist ? np.artist + " — " : "") + np.title : "";
+        body.innerHTML =
+          '<div class="lyrics-empty radio-lyrics-empty">' +
+          "<p><strong>" + escapeHtml(track.station.name) + "</strong> is a live station.</p>" +
+          "<p>Lyrics aren't available for live radio" +
+          (song ? ". Now playing: <strong>" + escapeHtml(song) + "</strong>" : "") +
+          ".</p></div>";
+        return;
+      }
+
       const offset = track.lyricsOffset || 0;
       $("lyricsOffsetValue").textContent = (offset >= 0 ? "+" : "") + offset.toFixed(1) + "s";
 
-      const parsed = global.SonoraLrc.parseLyrics(track.lyricsRaw || "");
+      const parsed = global.SoundArisLrc.parseLyrics(track.lyricsRaw || "");
       if (parsed.lines.length === 0) {
         updateLyricsSearchUI();
         body.innerHTML =
@@ -880,12 +1025,12 @@
         const div = document.createElement("div");
         div.className = "lyrics-line";
         div.dataset.index = String(idx);
-        div.title = "Click to seek to " + global.SonoraLrc.formatTimestamp(line.time);
+        div.title = "Click to seek to " + global.SoundArisLrc.formatTimestamp(line.time);
 
         if (state.lyricsShowTimestamps) {
           const ts = document.createElement("span");
           ts.className = "lyric-ts";
-          ts.textContent = "[" + global.SonoraLrc.formatTimestamp(line.time) + "]";
+          ts.textContent = "[" + global.SoundArisLrc.formatTimestamp(line.time) + "]";
           div.appendChild(ts);
         }
 
@@ -922,10 +1067,10 @@
     function updateActiveLyricHighlight() {
       const track = getCurrentTrack();
       if (!track || state.lyricsMode !== "synced") return;
-      const parsed = global.SonoraLrc.parseLyrics(track.lyricsRaw || "");
+      const parsed = global.SoundArisLrc.parseLyrics(track.lyricsRaw || "");
       if (!parsed.synced) return;
 
-      const idx = global.SonoraLrc.findActiveLineIndex(
+      const idx = global.SoundArisLrc.findActiveLineIndex(
         parsed.lines,
         audio.currentTime || 0,
         track.lyricsOffset || 0
@@ -970,17 +1115,22 @@
       });
     }
 
-    async function getFileFromHandle(fileHandle) {
-      if (!fileHandle) return null;
+    // Browsers reset file permissions each session. Ask for the whole music folder (one prompt covers
+    // every song in it), and only when the user acts (interactive), never silently at startup.
+    async function getFileForTrack(track, interactive) {
+      const fh = track && track.fileHandle;
+      if (!fh) return null;
       try {
-        if (typeof fileHandle.queryPermission === "function") {
-          const perm = await fileHandle.queryPermission({ mode: "read" });
-          if (perm !== "granted" && typeof fileHandle.requestPermission === "function") {
-            const req = await fileHandle.requestPermission({ mode: "read" });
-            if (req !== "granted") return null;
+        if (typeof fh.queryPermission === "function") {
+          let perm = await fh.queryPermission({ mode: "read" });
+          if (perm !== "granted") {
+            if (!interactive) return null;
+            const scope = track.rootHandle || track.dirHandle || fh;
+            perm = await scope.requestPermission({ mode: "read" });
+            if (perm !== "granted") return null;
           }
         }
-        return await fileHandle.getFile();
+        return await fh.getFile();
       } catch (_err) {
         return null;
       }
@@ -990,7 +1140,7 @@
       if (!track) return null;
       if (track.blob) return track.blob.arrayBuffer();
       if (track.fileHandle) {
-        const f = await getFileFromHandle(track.fileHandle);
+        const f = await getFileForTrack(track, true);
         if (f) return f.arrayBuffer();
       }
       if (track.url && !track.url.startsWith("blob:")) {
@@ -1012,19 +1162,19 @@
 
         // 1. Try browser AudioContext.decodeAudioData first (reuse one context for Safari's limit)
         const AudioCtx = global.AudioContext || global.webkitAudioContext;
-        if (AudioCtx && global.SonoraFlac) {
+        if (AudioCtx && global.SoundArisFlac) {
           try {
             if (!sharedDecodeCtx) sharedDecodeCtx = new AudioCtx();
             const audioBuf = await decodeAudioDataCompat(sharedDecodeCtx, buffer.slice(0));
-            wavBlob = global.SonoraFlac.audioBufferToWavBlob(audioBuf);
+            wavBlob = global.SoundArisFlac.audioBufferToWavBlob(audioBuf);
           } catch (_decodeErr) {
             wavBlob = null;
           }
         }
 
         // 2. Pure-JS FLAC decoder fallback
-        if (!wavBlob && global.SonoraFlac && isFlacTrack(track)) {
-          wavBlob = global.SonoraFlac.decodeFlacToWavBlob(buffer);
+        if (!wavBlob && global.SoundArisFlac && isFlacTrack(track)) {
+          wavBlob = global.SoundArisFlac.decodeFlacToWavBlob(buffer);
         }
 
         if (!wavBlob) return null;
@@ -1041,14 +1191,178 @@
       }
     }
 
+    // ---- Online radio (stations come from js/radio.js) ----
+    // A station plays as a temporary track ("radio:<id>"). It never enters the library, history or
+    // play counts, and it is not restored at startup (so the app doesn't connect to a stream on launch).
+    let hls = null;
+    let radioRetry = 0;
+    const isRadioTrack = (t) => Boolean(t && t.isRadio);
+
+    function radioTrackFor(station) {
+      const id = "radio:" + station.id;
+      let t = state.trackMap.get(id);
+      if (!t) {
+        t = {
+          id,
+          isRadio: true,
+          station,
+          title: station.name,
+          artist: station.tagline,
+          album: station.location,
+          format: "LIVE",
+          duration: 0,
+          url: station.url,
+          coverUrl: global.soundarisRadio.art(station),
+          lyricsRaw: "",
+          lyricsOffset: 0,
+          favorite: false,
+          nowPlaying: null,
+        };
+        state.trackMap.set(id, t);
+      }
+      t.favorite = global.soundarisRadio.isFavorite(station.id);
+      return t;
+    }
+
+    function detachRadioSource() {
+      if (hls) {
+        try {
+          hls.destroy();
+        } catch (_e) {}
+        hls = null;
+      }
+    }
+
+    // Connect to the station. A fresh connection always starts at the live point.
+    async function attachRadioSource(track) {
+      detachRadioSource();
+      const st = track.station;
+      // CORS mode, so the EQ, spatial FX and visualizer can process the stream.
+      audio.crossOrigin = "anonymous";
+      audio.playbackRate = 1;
+      track._t0 = null;
+      track._needsReconnect = false;
+      state.radioBuffering = true;
+      // HLS goes to the browser's own player where it has one, else to hls.js. Stations marked
+      // hlsJs (TV-style streams, which Chrome's built-in HLS player can't parse in an <audio>
+      // element) use hls.js wherever the browser supports it, and the built-in player otherwise.
+      const nativeHls = !!audio.canPlayType("application/vnd.apple.mpegurl");
+      let Hls = null;
+      if (st.hls && (st.hlsJs || !nativeHls)) {
+        Hls = await global.soundarisRadio.loadHls();
+        if (!Hls.isSupported()) {
+          if (!nativeHls) throw new Error("This browser can't play HLS streams");
+          Hls = null;
+        }
+        if (state.currentTrackId !== track.id) return; // moved on while the library loaded
+      }
+      if (Hls) {
+        hls = new Hls({ maxBufferLength: 30 });
+        hls.on(Hls.Events.ERROR, (_evt, data) => {
+          if (data && data.fatal) handleRadioFailure(track);
+        });
+        hls.loadSource(st.url);
+        hls.attachMedia(audio);
+      } else {
+        audio.src = st.url;
+        audio.load();
+      }
+    }
+
+    // Stop downloading while paused; Play reconnects to the live broadcast.
+    function releaseRadioSource(track) {
+      detachRadioSource();
+      audio.removeAttribute("src");
+      audio.load();
+      track._needsReconnect = true;
+      state.radioBuffering = false;
+    }
+
+    function handleRadioFailure(track) {
+      if (!track || state.currentTrackId !== track.id) return;
+      // One failure can arrive twice (the audio "error" event and the rejected play()): count it once.
+      const now = Date.now();
+      if (now - (track._lastFailAt || 0) < 1000) return;
+      track._lastFailAt = now;
+      if (radioRetry < 1) {
+        radioRetry++;
+        setTimeout(async () => {
+          if (state.currentTrackId !== track.id) return;
+          try {
+            await attachRadioSource(track);
+            if (track._wantPlay) await playCurrentAudio();
+          } catch (_e) {
+            handleRadioFailure(track);
+          }
+        }, 1500);
+        return;
+      }
+      radioRetry = 0;
+      track._wantPlay = false;
+      state.isPlaying = false;
+      state.radioBuffering = false;
+      visualizer.setPlaying(false);
+      releaseRadioSource(track);
+      renderNowPlaying();
+      showToast(track.title + " isn't reachable right now. Try again in a moment, or pick another station.", true);
+    }
+
+    async function playStation(stationId) {
+      const station = global.soundarisRadio && global.soundarisRadio.get(stationId);
+      if (!station) return;
+      const track = radioTrackFor(station);
+      radioRetry = 0;
+      track._wantPlay = true;
+      if (state.currentTrackId === track.id && !track._needsReconnect && audio.src) {
+        await playCurrentAudio();
+        return;
+      }
+      state.currentTrackId = null; // force a fresh connection
+      await playTrackById(track.id, true);
+    }
+
+    let folderHintShown = false;
+    function showFolderAccessHint() {
+      if (folderHintShown) return;
+      folderHintShown = true;
+      showToast(
+        "Your browser asks again each session before SoundAris can read your music folder. Press Play and choose " +
+          "\u201cAllow on every visit\u201d (shown for installed apps) to stop being asked. The desktop app never asks."
+      );
+    }
+
+    function setRadioNowPlaying(stationId, info) {
+      const track = state.trackMap.get("radio:" + stationId);
+      if (!track) return;
+      const same =
+        track.nowPlaying && info && track.nowPlaying.title === info.title && track.nowPlaying.artist === info.artist;
+      track.nowPlaying = info;
+      if (!same && state.currentTrackId === track.id) renderNowPlaying();
+    }
+
+    function syncRadio() {
+      if (global.soundarisRadio) global.soundarisRadio.sync(state.currentTrackId, state.isPlaying, state.radioBuffering);
+    }
+
     async function playTrackById(trackId, autoPlay) {
       const track = state.trackMap.get(trackId);
       if (!track) return;
 
       const switching = state.currentTrackId !== trackId;
       state.currentTrackId = trackId;
+      let noFileAccess = false;
 
-      if (switching || !audio.src) {
+      if (!isRadioTrack(track)) state.lastSongId = trackId;
+
+      if ((switching || !audio.src) && isRadioTrack(track)) {
+        try {
+          await attachRadioSource(track);
+        } catch (_e) {
+          handleRadioFailure(track);
+        }
+      } else if (switching || !audio.src) {
+        detachRadioSource();
+        audio.removeAttribute("crossorigin");
         // Safari cannot play raw FLAC blob: URLs via <audio>; pre-convert to WAV immediately
         if (isSafari && isFlacTrack(track) && !track.decodedWavUrl) {
           if (!autoPlay) {
@@ -1074,25 +1388,33 @@
             "&rel=" +
             encodeURIComponent(track.localRel);
         } else if (!track.url && track.fileHandle) {
-          const file = await getFileFromHandle(track.fileHandle);
+          // At startup (no click yet) this only checks; Play asks for the folder if needed.
+          const file = await getFileForTrack(track, Boolean(autoPlay));
           if (file) {
             track.url = URL.createObjectURL(ensureAudioBlobMime(file, track.filename));
-          } else {
-            showToast("Permission needed to read " + (track.filename || track.title) + " from disk", true);
+          } else if (autoPlay) {
+            noFileAccess = true; // declined: don't ask a second time from Play below
+            showFolderAccessHint();
           }
         } else if (!track.url && track.blob) {
           track.url = URL.createObjectURL(ensureAudioBlobMime(track.blob, track.filename));
         }
-        audio.src = track.url;
-        audio.playbackRate = state.speed;
-        audio.load();
+        if (track.url) {
+          audio.src = track.url;
+          audio.playbackRate = state.speed;
+          audio.load();
+        } else {
+          // Nothing readable yet (folder permission pending): leave the player empty, no error.
+          audio.removeAttribute("src");
+          audio.load();
+        }
       }
 
       renderNowPlaying();
       renderTrackList();
       persistState();
 
-      if (autoPlay) {
+      if (autoPlay && !noFileAccess) {
         await playCurrentAudio();
       }
       autoFetchTrackStoryIfNeeded(track);
@@ -1146,12 +1468,35 @@
         return;
       }
 
+      // A song from a linked folder whose permission reset with the new session: ask now (after a click).
+      if (!isRadioTrack(track) && !track.url && track.fileHandle) {
+        const file = await getFileForTrack(track, true);
+        if (!file) {
+          showFolderAccessHint();
+          return;
+        }
+        track.url = URL.createObjectURL(ensureAudioBlobMime(file, track.filename));
+        audio.src = track.url;
+        audio.playbackRate = state.speed;
+        audio.load();
+      }
+
+      if (isRadioTrack(track)) track._wantPlay = true;
+      if (isRadioTrack(track) && (track._needsReconnect || !audio.src)) {
+        try {
+          await attachRadioSource(track);
+        } catch (_e) {
+          handleRadioFailure(track);
+          return;
+        }
+      }
+
       // If Safari already finished decoding to WAV, ensure audio.src points to it before play()
       if (track.decodedWavUrl && audio.src !== track.decodedWavUrl) {
         audio.src = track.decodedWavUrl;
         audio.playbackRate = state.speed;
         audio.load();
-      } else if (!audio.src && track.url) {
+      } else if (!audio.src && track.url && !isRadioTrack(track)) {
         audio.src = track.url;
       }
 
@@ -1166,6 +1511,11 @@
         renderTrackList();
         if (state.lyricsMode === "story") renderStoryPanel();
       } catch (err) {
+        if (isRadioTrack(track)) {
+          if (err && err.name === "AbortError") return; // replaced by a newer connection
+          handleRadioFailure(track);
+          return;
+        }
         const status = await tryFallbackAudioDecode(track);
         if (status === "playing") return;
         state.isPlaying = false;
@@ -1182,6 +1532,11 @@
 
     function pauseAudio() {
       audio.pause();
+      const current = getCurrentTrack();
+      if (isRadioTrack(current)) {
+        current._wantPlay = false;
+        releaseRadioSource(current);
+      }
       state.isPlaying = false;
       visualizer.setPlaying(false);
       renderPlayStateIcons();
@@ -1200,6 +1555,16 @@
     }
 
     function playNext(fromEnded) {
+      const live = getCurrentTrack();
+      if (isRadioTrack(live)) {
+        if (fromEnded) {
+          handleRadioFailure(live); // a live stream shouldn't end: reconnect
+          return;
+        }
+        const nextStation = global.soundarisRadio.adjacent(live.station.id, 1);
+        if (nextStation) playStation(nextStation.id);
+        return;
+      }
       const queue = getPlaybackQueue();
       if (queue.length === 0) return;
 
@@ -1232,6 +1597,12 @@
     }
 
     function playPrev() {
+      const live = getCurrentTrack();
+      if (isRadioTrack(live)) {
+        const prevStation = global.soundarisRadio.adjacent(live.station.id, -1);
+        if (prevStation) playStation(prevStation.id);
+        return;
+      }
       if (audio.currentTime > 3) {
         audio.currentTime = 0;
         return;
@@ -1246,6 +1617,12 @@
     function toggleFavorite(trackId) {
       const track = state.trackMap.get(trackId);
       if (!track) return;
+      if (isRadioTrack(track)) {
+        track.favorite = global.soundarisRadio.toggleFavorite(track.station.id);
+        renderNowPlaying();
+        showToast(track.favorite ? track.title + " added to favourite stations" : track.title + " removed from favourite stations");
+        return;
+      }
       track.favorite = !track.favorite;
       saveTrackRecordSafe(track);
       renderPlaylists();
@@ -1256,7 +1633,7 @@
     function recordPlayHistory(trackId) {
       if (!trackId) return;
       const track = state.trackMap.get(trackId);
-      if (!track) return;
+      if (!track || track.isRadio) return;
       const now = Date.now();
       const latest = state.playHistory[0];
       if (latest && latest.trackId === trackId && now - latest.playedAt < 15000) {
@@ -1270,6 +1647,45 @@
       }
       saveTrackRecordSafe(track);
       persistState();
+    }
+
+    // Strip "(Official Video)", "(Lyrics)", "[Remix]" and similar noise from a title
+    function cleanSongTitle(t) {
+      return String(t || "")
+        .replace(/\((?:[^)]*?)(official|lyric|lyrics|video|audio|hd|remix|remaster|from\b)[^)]*\)/gi, " ")
+        .replace(/\[[^\]]*\]/g, " ")
+        .replace(/\s+-\s+(official|lyric|audio|video).*$/i, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    // "Title (From 'Film')" -> "Film"
+    function filmFromTitle(t) {
+      const m = String(t || "").match(/\(\s*from\s+["'\u201C\u201D\u2018\u2019]?([^"'\u201C\u201D\u2018\u2019)]+)/i);
+      return m ? m[1].trim() : "";
+    }
+
+    function uniqueQueries(list) {
+      return list.filter((x, i) => x && list.indexOf(x) === i);
+    }
+
+    // Letters and digits only, lower case: lets "Aradhana" match "Aradhana (1969 film)"
+    function normKey(s) {
+      return String(s || "").toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, "");
+    }
+
+    // True only when the text really contains the name we searched for
+    function mentions(hay, needle) {
+      const n = normKey(needle);
+      return n.length >= 3 && normKey(hay).includes(n);
+    }
+
+    async function fetchFirstWikipediaSnippet(queries, check) {
+      for (const q of queries) {
+        const hit = await fetchWikipediaSnippet(q).catch(() => null);
+        if (hit && (!check || check(hit))) return hit;
+      }
+      return null;
     }
 
     async function fetchWikipediaSnippet(query) {
@@ -1353,14 +1769,22 @@
     }
 
     function autoFetchTrackStoryIfNeeded(track) {
-      if (!track || track.isDemo || track._storyAutoTried) return;
+      if (!track || track.isDemo || track.isRadio || track._storyAutoTried) return;
       if (track.story && track.story.fetchedAt) return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       track._storyAutoTried = true;
       fetchSongAndArtistStory(track, true);
     }
 
-    async function fetchSongAndArtistStory(track, silent) {
+    // "Aradhana (Original Motion Picture Soundtrack)" -> "Aradhana"
+    function cleanFilmName(name) {
+      return String(name || "")
+        .replace(/\s*\((?:original\s+)?(?:motion picture\s+)?soundtrack[^)]*\)\s*$/i, "")
+        .replace(/\s*-\s*(?:original\s+)?(?:motion picture\s+)?soundtrack.*$/i, "")
+        .trim();
+    }
+
+    async function fetchSongAndArtistStory(track, silent, filmOverride) {
       if (!track) return;
       if (state.storyLoadingTrackId === track.id) return;
       state.storyLoadingTrackId = track.id;
@@ -1369,61 +1793,89 @@
       }
 
       const artist = track.artist && track.artist !== "Unknown Artist" ? track.artist : "";
-      const songQuery = artist ? '"' + track.title + '" "' + artist + '" song' : track.title + " song";
-      const artistQuery = artist ? artist + " singer musician band" : "";
+      const cleanTitle = cleanSongTitle(track.title) || track.title;
+      const songQueries = uniqueQueries([
+        artist ? '"' + cleanTitle + '" "' + artist + '" song' : cleanTitle + " song",
+        cleanTitle + " song",
+      ]);
 
       try {
-        const [songWiki, artistWiki, itunesRes] = await Promise.all([
-          fetchWikipediaSnippet(songQuery).catch(() => null),
-          artistQuery ? fetchWikipediaSnippet(artistQuery).catch(() => null) : Promise.resolve(null),
-          fetch(
-            "https://itunes.apple.com/search?term=" +
-              encodeURIComponent((track.title + " " + artist).trim()) +
-              "&entity=song&limit=1"
-          )
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null),
+        // Step 1: song name -> soundtrack (film) and singer, from iTunes
+        const itunesRes = await fetch(
+          "https://itunes.apple.com/search?term=" + encodeURIComponent(cleanTitle) + "&entity=song&limit=10"
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        const results = itunesRes && Array.isArray(itunesRes.results) ? itunesRes.results : [];
+        // Accept an iTunes match only when the title (and the singer, if the file has one) really match
+        const titleKey = normKey(cleanTitle);
+        const itunesItem =
+          results.find((r) => {
+            const t = normKey(r.trackName);
+            const titleOk = titleKey.length >= 3 && (artist ? t.includes(titleKey) : t === titleKey);
+            const artistOk = !artist || normKey(r.artistName).includes(normKey(artist));
+            return titleOk && artistOk;
+          }) || null;
+
+        // Film priority: typed by you > "(From 'X')" in the title > iTunes soundtrack > album tag
+        const itunesFilm = itunesItem && itunesItem.collectionName ? cleanFilmName(itunesItem.collectionName) : "";
+        const filmName =
+          filmOverride ||
+          filmFromTitle(track.title) ||
+          itunesFilm ||
+          (track.album && track.album !== "SoundAris" && track.album !== "Bharat Music Player" ? track.album : "");
+        const filmQueries = filmName ? uniqueQueries(['"' + filmName + '" film', filmName + " Indian film"]) : [];
+
+        // Step 2: singer (file tag first, else the singer found from the film's soundtrack)
+        const singerName = artist || (itunesItem && itunesItem.artistName) || "";
+        const artistQuery = singerName ? singerName + " singer musician band" : "";
+
+        const [songWiki, filmWiki, artistWiki] = await Promise.all([
+          fetchFirstWikipediaSnippet(songQueries, (h) => mentions(h.title, cleanTitle)),
+          filmQueries.length
+            ? fetchFirstWikipediaSnippet(filmQueries, (h) => mentions(h.title, filmName))
+            : Promise.resolve(null),
+          artistQuery
+            ? fetchWikipediaSnippet(artistQuery)
+                .then((h) => (h && singerName && mentions(h.title, singerName) ? h : null))
+                .catch(() => null)
+            : Promise.resolve(null),
         ]);
 
-        const itunesItem =
-          itunesRes && Array.isArray(itunesRes.results) && itunesRes.results[0]
-            ? itunesRes.results[0]
-            : null;
-
-        const remoteThumb =
-          (artistWiki && artistWiki.thumbnail) ||
-          (track.story && track.story.artistImage) ||
-          "";
+        const remoteThumb = (artistWiki && artistWiki.thumbnail) || "";
         const cachedThumb = remoteThumb && !remoteThumb.startsWith("data:")
           ? await imageUrlToDataUri(remoteThumb)
           : "";
 
-        const nextStory = Object.assign({}, track.story || {}, {
-          songSummary: songWiki ? songWiki.extract : (track.story && track.story.songSummary) || "",
-          songUrl: songWiki ? songWiki.url : (track.story && track.story.songUrl) || "",
-          artistSummary: artistWiki
-            ? artistWiki.extract
-            : (track.story && track.story.artistSummary) || "",
-          artistUrl: artistWiki ? artistWiki.url : (track.story && track.story.artistUrl) || "",
+        // Fresh results only: nothing verified means an honest "no info", not old text
+        const nextStory = {
+          songSummary: songWiki ? songWiki.extract : "",
+          songUrl: songWiki ? songWiki.url : "",
+          filmName: filmName || "",
+          filmSummary: filmWiki ? filmWiki.extract : "",
+          filmUrl: filmWiki ? filmWiki.url : "",
+          filmSinger: (itunesItem && itunesItem.artistName) || "",
+          artistSummary: artistWiki ? artistWiki.extract : "",
+          artistUrl: artistWiki ? artistWiki.url : "",
           artistImage: cachedThumb || remoteThumb,
-          genre:
-            (itunesItem && itunesItem.primaryGenreName) ||
-            (track.story && track.story.genre) ||
-            "",
-          releaseYear:
-            (itunesItem && itunesItem.releaseDate ? itunesItem.releaseDate.slice(0, 4) : "") ||
-            (track.story && track.story.releaseYear) ||
-            "",
+          genre: (itunesItem && itunesItem.primaryGenreName) || "",
+          releaseYear: itunesItem && itunesItem.releaseDate ? itunesItem.releaseDate.slice(0, 4) : "",
+          noInfo: !(songWiki || filmWiki || artistWiki || itunesItem),
           fetchedAt: Date.now(),
-        });
+        };
 
+        const old = track.story || {};
+        if (nextStory.noInfo && (old.songSummary || old.artistSummary || old.filmSummary)) {
+          if (!silent) showToast("No new details found, so your saved story was kept");
+          return;
+        }
         track.story = nextStory;
         await saveTrackRecordSafe(track);
         await syncStoryToLinkedFolder(track);
 
         if (!silent) {
           if (!nextStory.songSummary && !nextStory.artistSummary && !nextStory.genre) {
-            showToast("No Wikipedia story found — try Web search or add a custom note");
+            showToast("No Wikipedia story found — type the film name in the story box");
           } else {
             showToast("Downloaded & saved song & singer info offline");
           }
@@ -1474,6 +1926,24 @@
         return;
       }
 
+      if (isRadioTrack(track)) {
+        const st = track.station;
+        container.innerHTML =
+          '<div class="radio-story">' +
+          '<img class="radio-story-art" alt="" width="88" height="88" />' +
+          '<div class="radio-story-text"><h3></h3><p class="radio-story-meta"></p><p class="radio-story-desc"></p>' +
+          '<a class="btn btn-xs btn-secondary" target="_blank" rel="noopener noreferrer">Visit station website</a></div></div>';
+        container.querySelector(".radio-story-art").src = track.coverUrl;
+        container.querySelector("h3").textContent = st.name;
+        container.querySelector(".radio-story-meta").textContent =
+          st.location + " · " + st.codec + " " + st.bitrate + " kbps · Live";
+        container.querySelector(".radio-story-desc").textContent = st.description;
+        const link = container.querySelector("a");
+        if (st.homepage) link.href = st.homepage;
+        else link.remove();
+        return;
+      }
+
       const story = track.story || {};
       const isLoading = state.storyLoadingTrackId === track.id;
 
@@ -1488,10 +1958,51 @@
         '<button type="button" class="btn btn-xs btn-secondary" id="btnSaveStoryTxt">Save .txt</button>' +
         '<button type="button" class="btn btn-xs btn-secondary" id="btnStoryWeb">Search Web</button>' +
         '<button type="button" class="btn btn-xs btn-ghost" id="btnStoryViewHistory">History</button>' +
+        (story.fetchedAt ? '<button type="button" class="btn btn-xs btn-ghost" id="btnClearStory">Clear story</button>' : "") +
         (story.fetchedAt ? '<span class="mini-tag has-lyrics">Saved offline ✓</span>' : "");
       container.appendChild(bar);
 
+      if (!isLoading && story.noInfo && story.fetchedAt) {
+        const note = document.createElement("div");
+        note.className = "story-empty-note";
+        note.textContent = "No info found for this song. Type the film name below to try again.";
+        container.appendChild(note);
+      }
+
+      if (!isLoading && !story.songSummary && !story.artistSummary && !story.filmSummary) {
+        const filmRow = document.createElement("div");
+        filmRow.className = "story-film-row";
+        filmRow.innerHTML =
+          '<input id="storyFilmInput" class="lyrics-search-input" type="text" placeholder="Film or album name, e.g. Aradhana" />' +
+          '<button type="button" class="btn btn-xs btn-secondary" id="btnStoryFilmSearch">Search film</button>';
+        container.appendChild(filmRow);
+        const filmInput = filmRow.querySelector("#storyFilmInput");
+        const runFilmSearch = () => {
+          const f = filmInput.value.trim();
+          if (!f) {
+            showToast("Type a film or album name first", true);
+            return;
+          }
+          fetchSongAndArtistStory(track, false, f);
+        };
+        filmRow.querySelector("#btnStoryFilmSearch").addEventListener("click", runFilmSearch);
+        filmInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") runFilmSearch();
+        });
+      }
+
       bar.querySelector("#btnFetchStory").disabled = isLoading;
+      const clearBtn = bar.querySelector("#btnClearStory");
+      if (clearBtn) {
+        clearBtn.addEventListener("click", async () => {
+          track.story = { fetchedAt: Date.now(), noInfo: true, cleared: true };
+          await saveTrackRecordSafe(track);
+          await syncStoryToLinkedFolder(track);
+          renderStoryPanel();
+          if (state.currentTrackId === track.id) renderNowPlaying();
+          showToast("Story cleared");
+        });
+      }
       bar.querySelector("#btnFetchStory").addEventListener("click", () => fetchSongAndArtistStory(track, false));
       bar.querySelector("#btnSaveStoryTxt").addEventListener("click", async () => {
         const res = await saveLyricsFile(track, " - Info.txt", exportStoryToTxt(track), true);
@@ -1532,6 +2043,22 @@
           : "");
       container.appendChild(songCard);
 
+      // About the Film Card (soundtrack found from the song name)
+      if (story.filmName) {
+        const filmCard = document.createElement("div");
+        filmCard.className = "story-card";
+        filmCard.innerHTML =
+          '<span class="story-card-label">About the Film</span>' +
+          '<h4 class="story-card-title">' + escapeHtml(story.filmName) + "</h4>" +
+          '<p class="story-card-text">' +
+          escapeHtml(story.filmSummary || "No film article found on Wikipedia yet. Type the film name below to try again.") +
+          "</p>" +
+          (story.filmUrl
+            ? '<a class="story-source-link" href="' + escapeHtml(story.filmUrl) + '" target="_blank" rel="noopener">Read film article on Wikipedia ↗</a>'
+            : "");
+        container.appendChild(filmCard);
+      }
+
       // About the Singer / Artist Card
       const artistCard = document.createElement("div");
       artistCard.className = "story-card";
@@ -1543,7 +2070,7 @@
         '<div class="story-artist-header">' +
         thumbHtml +
         '<h4 class="story-card-title">' +
-        escapeHtml(track.artist || "Unknown Artist") +
+        escapeHtml(track.artist || story.filmSinger || "Unknown Artist") +
         "</h4>" +
         "</div>" +
         '<p class="story-card-text">' +
@@ -1603,23 +2130,23 @@
       container.appendChild(noteCard);
     }
 
-    async function saveTrackRecordSafe(track) {
-      if (track.isDemo) {
-        const overrides = global.SonoraStorage.loadDemoOverrides();
-        overrides[track.id] = {
-          favorite: Boolean(track.favorite),
-          lyricsRaw: track.lyricsRaw || "",
-          lyricsOffset: track.lyricsOffset || 0,
-          story: track.story || null,
-          customNote: track.customNote || "",
-          playCount: track.playCount || 0,
-          lastPlayedAt: track.lastPlayedAt || 0,
-        };
-        global.SonoraStorage.saveDemoOverrides(overrides);
-        return;
+    // Songs added with Add Files are stored inside the browser. Ask it to keep that storage
+    // permanently, otherwise it may clear site data when the disk runs low.
+    let persistAsked = false;
+    async function requestPersistentStorage() {
+      if (persistAsked || !navigator.storage || typeof navigator.storage.persist !== "function") return;
+      persistAsked = true;
+      try {
+        if (!(await navigator.storage.persisted())) await navigator.storage.persist();
+      } catch (e) {
+        // Not supported or refused: the library still works, it just isn't protected.
       }
+    }
+
+    async function saveTrackRecordSafe(track) {
+      if (!track || track.isRadio || track.isDemo) return; // stations are never stored in the library
       const hasDirectRef = Boolean(track.fileHandle || (track.localRoot && track.localRel));
-      await global.SonoraStorage.saveTrackRecord({
+      await global.SoundArisStorage.saveTrackRecord({
         id: track.id,
         title: track.title,
         artist: track.artist,
@@ -1639,6 +2166,7 @@
         fileSize: track.fileSize || (track.blob && track.blob.size) || 0,
         fileHandle: track.fileHandle || null,
         dirHandle: track.dirHandle || null,
+        rootHandle: track.rootHandle || null,
         localRoot: track.localRoot || "",
         localRel: track.localRel || "",
       });
@@ -1694,7 +2222,7 @@
       }
 
       if (!track.isDemo) {
-        await global.SonoraStorage.deleteTrackRecord(trackId);
+        await global.SoundArisStorage.deleteTrackRecord(trackId);
       }
 
       if (state.currentTrackId === trackId) {
@@ -1792,17 +2320,243 @@
       });
     }
 
-    function parseM3uPaths(text) {
-      const lines = (text || "").split(/\r?\n/);
-      const names = [];
+
+    // ---- Playlist files (.m3u / .m3u8) ----
+    // Reads plain and extended M3U: #PLAYLIST name, #EXTINF "Artist - Title", then the path line.
+    function parseM3uEntries(text) {
+      const lines = (text || "").replace(/^﻿/, "").split(/\r?\n/);
+      const entries = [];
+      let name = "";
+      let pending = null;
       for (const raw of lines) {
         const line = raw.trim();
-        if (!line || line.startsWith("#")) continue;
-        const segments = line.replace(/\\/g, "/").split("/");
-        const base = normalizeBaseName(segments[segments.length - 1]);
-        if (base) names.push(base);
+        if (!line) continue;
+        if (/^#PLAYLIST:/i.test(line)) {
+          name = line.slice(10).trim();
+        } else if (/^#EXTINF:/i.test(line)) {
+          const comma = line.indexOf(",");
+          const label = comma >= 0 ? line.slice(comma + 1).trim() : "";
+          const dash = label.indexOf(" - ");
+          pending = {
+            artist: dash > 0 ? label.slice(0, dash).trim() : "",
+            title: dash > 0 ? label.slice(dash + 3).trim() : label,
+          };
+        } else if (!line.startsWith("#")) {
+          const segs = line.replace(/\\/g, "/").split("/");
+          let file = segs[segs.length - 1];
+          try {
+            file = decodeURIComponent(file);
+          } catch (_e) {}
+          entries.push({
+            base: normalizeBaseName(file),
+            title: pending ? pending.title : "",
+            artist: pending ? pending.artist : "",
+          });
+          pending = null;
+        }
       }
-      return names;
+      return { name, entries };
+    }
+
+    // Match playlist entries to songs already in the library: file name first, then Artist + Title.
+    function matchM3uEntries(entries) {
+      const norm = (s) => (s || "").toLowerCase().replace(/\s+/g, " ").trim();
+      const ids = [];
+      const missing = [];
+      for (const en of entries) {
+        let tr = state.tracks.find((t) => t.filename && normalizeBaseName(t.filename) === en.base);
+        if (!tr && en.title) {
+          tr = state.tracks.find(
+            (t) => norm(t.title) === norm(en.title) && (!en.artist || norm(t.artist) === norm(en.artist))
+          );
+        }
+        if (!tr && en.base) tr = state.tracks.find((t) => normalizeBaseName(t.title) === en.base);
+        if (tr) {
+          if (!ids.includes(tr.id)) ids.push(tr.id);
+        } else {
+          missing.push(en.title || en.base);
+        }
+      }
+      return { ids, missing };
+    }
+
+    // Create the playlist, or refresh an existing one of the same name, keeping the file's song order.
+    // Create a playlist from a file, or update the one with the same name. An existing playlist is only
+    // updated when the file keeps all of its songs; otherwise a new "Name (2)" is made, so nothing is lost.
+    function upsertPlaylistInOrder(name, ids) {
+      const clean = (name || "").trim() || "Opened Playlist";
+      const unique = [...new Set(ids)];
+      const custom = state.playlists.filter((p) => !p.system);
+      const sameName = custom.find((p) => p.name.toLowerCase() === clean.toLowerCase());
+      if (sameName && sameName.trackIds.every((id) => unique.includes(id))) {
+        sameName.trackIds = unique;
+        return sameName;
+      }
+      let finalName = clean;
+      for (let n = 2; custom.some((p) => p.name.toLowerCase() === finalName.toLowerCase()); n++) {
+        finalName = clean + " (" + n + ")";
+      }
+      const pl = {
+        id: "pl-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+        name: finalName,
+        system: false,
+        trackIds: unique,
+      };
+      state.playlists.push(pl);
+      return pl;
+    }
+
+    function openPlaylistFromText(text, fileName, quiet) {
+      const parsed = parseM3uEntries(text);
+      if (parsed.entries.length === 0) {
+        if (!quiet) showToast("That playlist file has no songs in it", true);
+        return null;
+      }
+      const { ids, missing } = matchM3uEntries(parsed.entries);
+      const fallbackName = (fileName || "").replace(/\.[^.]+$/, "");
+      if (ids.length === 0) {
+        if (!quiet) {
+          showToast(
+            "None of the " + parsed.entries.length + " songs in this playlist are in your library yet. " +
+              "Add the folder with those songs, then open the playlist again.",
+            true
+          );
+        }
+        return null;
+      }
+      const pl = upsertPlaylistInOrder(parsed.name || fallbackName, ids);
+      state.activePlaylistId = pl.id;
+      persistState();
+      renderPlaylists();
+      renderTrackList();
+      if (!quiet) {
+        if (missing.length === 0) {
+          showToast('Opened "' + pl.name + '" (' + ids.length + (ids.length === 1 ? " song)" : " songs)"));
+        } else {
+          showToast(
+            'Opened "' + pl.name + '": ' + ids.length + " of " + parsed.entries.length +
+              " songs found. Add the folder with the other " + missing.length +
+              " to link them, then open the playlist again.",
+            ids.length === 0
+          );
+        }
+      }
+      return pl;
+    }
+
+    async function openPlaylistFile() {
+      if (typeof global.showOpenFilePicker === "function") {
+        try {
+          const [handle] = await global.showOpenFilePicker({
+            multiple: false,
+            types: [{ description: "Playlists (.m3u, .m3u8)", accept: { "audio/x-mpegurl": [".m3u", ".m3u8"] } }],
+          });
+          const file = await handle.getFile();
+          openPlaylistFromText(await file.text(), file.name);
+        } catch (err) {
+          if (!err || err.name !== "AbortError") showToast("Could not open that playlist file", true);
+        }
+        return;
+      }
+      $("playlistFileInput").click();
+    }
+
+    function getPlaylistTracks(playlist) {
+      if (playlist.id === "favorites") return state.tracks.filter((t) => t.favorite);
+      if (playlist.id === "history") {
+        return state.playHistory.map((h) => state.trackMap.get(h.trackId)).filter(Boolean);
+      }
+      return playlist.trackIds.map((id) => state.trackMap.get(id)).filter(Boolean);
+    }
+
+    // Save a playlist as a standard extended .m3u8 that VLC, Winamp, foobar2000, Poweramp, etc. open.
+    //  1) Songs streamed from one PC folder: written into that folder with relative paths.
+    //  2) Songs all from one folder added with Add Folder: written into that folder.
+    //  3) Otherwise a Save dialog opens next to the first song; 4) or a download.
+    async function savePlaylistToFile(playlist) {
+      const tracks = getPlaylistTracks(playlist).filter((t) => !t.isDemo);
+      if (tracks.length === 0) {
+        showToast(
+          getPlaylistTracks(playlist).length ? "Sample songs can't be saved to a playlist file" : "This playlist has no songs to save",
+          true
+        );
+        return;
+      }
+      const filename = playlist.name.replace(/[\\/:*?"<>|]/g, "_") + ".m3u8";
+
+      const root = tracks[0].localRoot;
+      if (root && tracks.every((t) => t.localRoot === root && t.localRel)) {
+        const content = exportPlaylistAsM3u8(playlist, (t) => t.localRel);
+        if (content && (await saveLocalApiFile(root, filename, content))) {
+          showToast('Saved "' + filename + '" in your music folder');
+          return;
+        }
+      }
+
+      const dir = tracks[0].dirHandle;
+      if (dir && typeof dir.isSameEntry === "function") {
+        let sameFolder = true;
+        for (const t of tracks) {
+          if (!t.dirHandle || !(await dir.isSameEntry(t.dirHandle).catch(() => false))) {
+            sameFolder = false;
+            break;
+          }
+        }
+        if (sameFolder) {
+          const content = exportPlaylistAsM3u8(playlist);
+          if (content && (await writeFileToDirectoryHandle(dir, filename, content))) {
+            showToast('Saved "' + filename + '" next to the songs');
+            return;
+          }
+        }
+      }
+
+      const content = exportPlaylistAsM3u8(playlist);
+      if (!content) return;
+      if (typeof global.showSaveFilePicker === "function") {
+        const startIn = tracks[0].fileHandle || tracks[0].dirHandle || "music";
+        try {
+          const handle = await global.showSaveFilePicker({
+            suggestedName: filename,
+            startIn,
+            types: [{ description: "Playlist (.m3u8)", accept: { "audio/x-mpegurl": [".m3u8"] } }],
+          });
+          const writable = await handle.createWritable();
+          await writable.write(content);
+          await writable.close();
+          showToast('Saved "' + (handle.name || filename) + '". Open it anytime with Open in the sidebar');
+          return;
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+        }
+      }
+      downloadTextFile(filename, content);
+      showToast("Downloaded " + filename);
+    }
+
+    // "Save as Playlist": turn what's on screen (All Tracks, Favorites, History, or search results) into a playlist
+    function openSaveAsPlaylistModal() {
+      const ids = [...new Set(getVisibleTracks().map((t) => t.id))]; // History lists a song once per play
+      if (ids.length === 0) {
+        showToast("Nothing to save. This view has no songs", true);
+        return;
+      }
+      const pl = getPlaylist(state.activePlaylistId);
+      const q = state.searchQuery.trim();
+      openPlaylistModal("saveAs");
+      $("playlistNameInput").value = q ? q.charAt(0).toUpperCase() + q.slice(1) : pl.id === "all" ? "My Mix" : pl.name + " Mix";
+      $("playlistNameInput").select();
+      state.saveAsTrackIds = ids;
+    }
+
+    function formatTotalDuration(seconds) {
+      const s = Math.round(seconds || 0);
+      if (s <= 0) return "";
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      if (h > 0) return h + " hr " + m + " min";
+      if (m > 0) return m + " min";
+      return s + " sec";
     }
 
     async function handleImportedFiles(fileList, sourceType) {
@@ -1835,6 +2589,18 @@
         } else if (AUDIO_EXTENSIONS.has(ext) || (f.type && f.type.startsWith("audio/"))) {
           audioItems.push(item);
         }
+      }
+
+      // Only playlist files were added: open them against the current library
+      if (m3uItems.length > 0 && audioItems.length === 0 && lyricsItems.length === 0 && storyItems.length === 0) {
+        for (const mi of m3uItems) {
+          try {
+            openPlaylistFromText(await mi.file.text(), mi.file.name);
+          } catch (_err) {
+            showToast("Could not read " + mi.file.name, true);
+          }
+        }
+        return;
       }
 
       // Read any lyrics and .story.json files first so we can auto-pair by basename
@@ -1876,6 +2642,10 @@
             existing.dirHandle = ai.dirHandle;
             changed = true;
           }
+          if (ai.rootHandle && !existing.rootHandle) {
+            existing.rootHandle = ai.rootHandle;
+            changed = true;
+          }
           const base = normalizeBaseName(af.name);
           if (lyricsByBase.has(base) && !existing.lyricsRaw) {
             existing.lyricsRaw = lyricsByBase.get(base);
@@ -1908,7 +2678,7 @@
         }
 
         try {
-          const meta = await global.SonoraMetadata.extractMetadata(af, af.name);
+          const meta = await global.SoundArisMetadata.extractMetadata(af, af.name);
           const base = normalizeBaseName(af.name);
           const matchedLyrics = lyricsByBase.get(base) || meta.lyrics || "";
           const matchedStoryPack = storiesByBase.get(base) || null;
@@ -1930,6 +2700,7 @@
             fileSize: typeof af.size === "number" ? af.size : 0,
             fileHandle: ai.fileHandle || null,
             dirHandle: ai.dirHandle || null,
+            rootHandle: ai.rootHandle || null,
             blob: ai.fileHandle ? null : normalizedBlob,
             url,
             coverBlob: meta.coverBlob || null,
@@ -1964,15 +2735,13 @@
       const autoSavedPlaylists = [];
       for (const mi of m3uItems) {
         try {
-          const text = await mi.file.text();
-          const m3uBases = parseM3uPaths(text);
-          const matchedIds = [];
-          for (const b of m3uBases) {
-            const tr = state.tracks.find((t) => normalizeBaseName(t.filename || t.title) === b);
-            if (tr && !matchedIds.includes(tr.id)) matchedIds.push(tr.id);
+          // Keep the playlist file's own name and song order
+          const parsed = parseM3uEntries(await mi.file.text());
+          const { ids } = matchM3uEntries(parsed.entries);
+          if (ids.length > 0) {
+            const name = parsed.name || mi.file.name.replace(/\.[^.]+$/, "") || "Imported Playlist";
+            autoSavedPlaylists.push(upsertPlaylistInOrder(name, ids));
           }
-          const pl = createOrUpdateSavedPlaylist(normalizeBaseName(mi.file.name) || "Imported Playlist", matchedIds);
-          if (pl) autoSavedPlaylists.push(pl);
         } catch (_err) {}
       }
 
@@ -2034,6 +2803,8 @@
         renderPlaylists();
         renderTrackList();
 
+        if (addedTracks.length > 0) requestPersistentStorage();
+
         let msg = "";
         if (autoSavedPlaylists.length > 0) {
           msg =
@@ -2092,51 +2863,6 @@
       }
     }
 
-    function loadDemoTracksIntoLibrary(notify) {
-      const demos = global.SonoraDemo.buildDemoTracks();
-      const overrides = global.SonoraStorage.loadDemoOverrides();
-      let added = 0;
-      for (const demo of demos) {
-        if (overrides[demo.id]) {
-          if (typeof overrides[demo.id].favorite === "boolean") {
-            demo.favorite = overrides[demo.id].favorite;
-          }
-          if (typeof overrides[demo.id].lyricsRaw === "string") {
-            demo.lyricsRaw = overrides[demo.id].lyricsRaw;
-          }
-          if (typeof overrides[demo.id].lyricsOffset === "number") {
-            demo.lyricsOffset = overrides[demo.id].lyricsOffset;
-          }
-          if (overrides[demo.id].story) {
-            demo.story = overrides[demo.id].story;
-          }
-          if (typeof overrides[demo.id].customNote === "string") {
-            demo.customNote = overrides[demo.id].customNote;
-          }
-          if (typeof overrides[demo.id].playCount === "number") {
-            demo.playCount = overrides[demo.id].playCount;
-          }
-          if (typeof overrides[demo.id].lastPlayedAt === "number") {
-            demo.lastPlayedAt = overrides[demo.id].lastPlayedAt;
-          }
-        }
-        if (!state.trackMap.has(demo.id)) {
-          state.tracks.push(demo);
-          state.trackMap.set(demo.id, demo);
-          getPlaylist("all").trackIds.push(demo.id);
-          added++;
-        }
-      }
-      renderPlaylists();
-      renderTrackList();
-      if (!state.currentTrackId && state.tracks.length > 0) {
-        playTrackById(state.tracks[0].id, false);
-      }
-      if (notify) {
-        showToast(added > 0 ? "Loaded " + added + " sample tracks" : "Sample tracks already loaded");
-      }
-    }
-
     // Playlist Modal Helpers
     function openPlaylistModal(mode, targetId) {
       state.playlistModalMode = mode;
@@ -2145,6 +2871,9 @@
       if (mode === "rename" && targetId) {
         $("playlistModalTitle").textContent = "Rename Playlist";
         input.value = getPlaylist(targetId).name;
+      } else if (mode === "saveAs") {
+        $("playlistModalTitle").textContent = "Save as Playlist";
+        input.value = "";
       } else {
         $("playlistModalTitle").textContent = "New Playlist";
         input.value = "";
@@ -2162,6 +2891,15 @@
       if (state.playlistModalMode === "rename" && state.playlistModalTargetId) {
         const pl = getPlaylist(state.playlistModalTargetId);
         if (pl && !pl.system) pl.name = name;
+      } else if (state.playlistModalMode === "saveAs") {
+        const ids = state.saveAsTrackIds || [];
+        const id = "pl-" + Date.now();
+        state.playlists.push({ id, name, system: false, trackIds: ids.slice() });
+        state.activePlaylistId = id;
+        state.searchQuery = "";
+        $("searchInput").value = "";
+        state.saveAsTrackIds = null;
+        showToast('Saved playlist "' + name + '" (' + ids.length + (ids.length === 1 ? " song)" : " songs)"));
       } else {
         const id = "pl-" + Date.now();
         state.playlists.push({ id, name, system: false, trackIds: [] });
@@ -2278,6 +3016,7 @@
         if (ok) return { mode: "folder", filename };
       }
       if (track && track.dirHandle) {
+        if (track.rootHandle) await ensureDirWritePermission(track.rootHandle);
         const wrote = await writeFileToDirectoryHandle(track.dirHandle, filename, content);
         if (wrote) {
           return { mode: "folder", filename };
@@ -2308,20 +3047,50 @@
       return { mode: "download", filename };
     }
 
+    // Save searched lyrics as "<song file name>.lrc" in the song's own folder.
+    // 1) Known folder (PC folder stream or a folder added with Add Folder): written silently.
+    // 2) Only the audio file is known (Add Files / dropped file): the Save dialog opens
+    //    already inside the song's folder with the matching name, so it's one click.
+    // 3) Browser has no file access at all: lyrics stay saved inside the app.
+    async function saveSearchedLyricsBesideSong(track) {
+      const filename = getLyricsFilename(track, ".lrc");
+      if (!track || !track.lyricsRaw) return { mode: "app", filename };
+      if (await syncLrcToLinkedFolder(track)) return { mode: "folder", filename };
+      if (track.fileHandle && typeof global.showSaveFilePicker === "function") {
+        try {
+          const handle = await global.showSaveFilePicker({
+            suggestedName: filename,
+            startIn: track.fileHandle,
+            types: [{ description: "Synced Lyrics (.lrc)", accept: { "text/plain": [".lrc"] } }],
+          });
+          const writable = await handle.createWritable();
+          await writable.write(global.SoundArisLrc.exportToLrc(track, track.lyricsRaw));
+          await writable.close();
+          return { mode: "picker", filename: handle.name || filename };
+        } catch (err) {
+          if (err && err.name === "AbortError") return { mode: "cancelled", filename };
+        }
+      }
+      return { mode: "app", filename };
+    }
+
     async function syncLrcToLinkedFolder(track) {
       if (!track || !track.lyricsRaw) return false;
-      const lrcContent = global.SonoraLrc.exportToLrc(track, track.lyricsRaw);
+      const lrcContent = global.SoundArisLrc.exportToLrc(track, track.lyricsRaw);
       if (track.localRoot && track.localRel) {
         const relSide = getLocalSidecarRel(track.localRel, ".lrc");
         const ok = await saveLocalApiFile(track.localRoot, relSide, lrcContent);
         if (ok) return true;
       }
       if (!track.dirHandle) return false;
+      if (track.rootHandle) await ensureDirWritePermission(track.rootHandle);
       const filename = getLyricsFilename(track, ".lrc");
       return writeFileToDirectoryHandle(track.dirHandle, filename, lrcContent);
     }
 
-    async function collectFilesFromDirectoryHandle(dirHandle, depth) {
+    // rootHandle: the folder the user picked. Asking permission for it once covers every song inside.
+    async function collectFilesFromDirectoryHandle(dirHandle, depth, rootHandle) {
+      const root = rootHandle || dirHandle;
       if (depth > 8) return [];
       const collected = [];
       for await (const entry of dirHandle.values()) {
@@ -2336,11 +3105,11 @@
           ) {
             try {
               const file = await entry.getFile();
-              collected.push({ file, fileHandle: entry, dirHandle, folderName: dirHandle.name });
+              collected.push({ file, fileHandle: entry, dirHandle, rootHandle: root, folderName: dirHandle.name });
             } catch (_err) {}
           }
         } else if (entry.kind === "directory") {
-          const nested = await collectFilesFromDirectoryHandle(entry, depth + 1);
+          const nested = await collectFilesFromDirectoryHandle(entry, depth + 1, root);
           collected.push.apply(collected, nested);
         }
       }
@@ -2476,11 +3245,13 @@
       statusEl.textContent = 'Searching LRCLIB for "' + q + '"...';
       resultsEl.innerHTML = "";
       try {
-        const resp = await fetch(
-          "https://lrclib.net/api/search?q=" + encodeURIComponent(q)
-        );
-        if (!resp.ok) throw new Error("HTTP " + resp.status);
-        const data = await resp.json();
+        let data = [];
+        for (const attempt of uniqueQueries([q, cleanSongTitle(q)])) {
+          const resp = await fetch("https://lrclib.net/api/search?q=" + encodeURIComponent(attempt));
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          data = await resp.json();
+          if (Array.isArray(data) && data.length) break;
+        }
         if (!Array.isArray(data) || data.length === 0) {
           statusEl.textContent = "No lyrics found on LRCLIB. Try editing the query or click Web.";
           return;
@@ -2511,16 +3282,25 @@
               return;
             }
             track.lyricsRaw = raw;
+            // Write the file first, while the click still counts as a user gesture
+            // (browsers only show the folder-permission prompt during one).
+            const saved = await saveSearchedLyricsBesideSong(track);
             await saveTrackRecordSafe(track);
-            const syncedToDir = await syncLrcToLinkedFolder(track);
             renderNowPlaying();
             renderTrackList();
             $("lyricsSearchModal").classList.add("hidden");
-            showToast(
-              syncedToDir
-                ? "Lyrics saved offline & synced to folder"
-                : "Lyrics applied & saved offline"
-            );
+            if (saved.mode === "folder" || saved.mode === "picker") {
+              showToast('Lyrics saved as "' + saved.filename + '" next to the song');
+            } else if (saved.mode === "cancelled") {
+              showToast("Lyrics applied. File not saved (save dialog cancelled)");
+            } else {
+              showToast(
+                "Lyrics applied & saved in the app. This browser can't reach the song's folder.",
+                false,
+                "Download .lrc",
+                () => downloadTextFile(saved.filename, global.SoundArisLrc.exportToLrc(track, track.lyricsRaw))
+              );
+            }
           });
           resultsEl.appendChild(card);
         });
@@ -2533,7 +3313,7 @@
     function openLyricsSearchModal() {
       const track = getCurrentTrack();
       const defaultQ = track
-        ? (track.title + (track.artist && track.artist !== "Unknown Artist" ? " " + track.artist : "")).trim()
+        ? (cleanSongTitle(track.title) + (track.artist && track.artist !== "Unknown Artist" ? " " + track.artist : "")).trim()
         : "";
       $("lyricsSearchQueryInput").value = defaultQ;
       $("lyricsSearchStatus").textContent = defaultQ
@@ -2566,7 +3346,7 @@
       const lineEnd = lineEndIdx === -1 ? text.length : lineEndIdx;
       const lineText = text.slice(lineStart, lineEnd);
 
-      const stamp = "[" + global.SonoraLrc.formatTimestamp(audio.currentTime || 0) + "]";
+      const stamp = "[" + global.SoundArisLrc.formatTimestamp(audio.currentTime || 0) + "]";
       const cleanedLine = lineText.replace(/^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]\s*/, "");
       const updated = text.slice(0, lineStart) + stamp + cleanedLine + text.slice(lineEnd);
       ta.value = updated;
@@ -2627,7 +3407,7 @@
         .filter(Boolean);
 
       return {
-        app: "Bharat Music Player",
+        app: "SoundAris",
         version: 1,
         exportedAt: new Date().toISOString(),
         tracks: exportedTracks,
@@ -2677,7 +3457,7 @@
     }
 
     async function applyPendingBackupToTrack(track) {
-      const pending = global.SonoraStorage.loadPendingBackup();
+      const pending = global.SoundArisStorage.loadPendingBackup();
       if (!pending) return;
 
       let changed = false;
@@ -2710,16 +3490,16 @@
           (!pending.tracks || pending.tracks.length === 0) &&
           (!pending.playlists || pending.playlists.length === 0)
         ) {
-          global.SonoraStorage.savePendingBackup(null);
+          global.SoundArisStorage.savePendingBackup(null);
         } else {
-          global.SonoraStorage.savePendingBackup(pending);
+          global.SoundArisStorage.savePendingBackup(pending);
         }
       }
     }
 
     async function applyBackupPayload(payload) {
       if (!payload || typeof payload !== "object" || !Array.isArray(payload.tracks)) {
-        throw new Error("Invalid Sonora backup file");
+        throw new Error("Invalid SoundAris backup file");
       }
 
       let matchedTracks = 0;
@@ -2770,12 +3550,12 @@
       }
 
       if (unmatchedEntries.length > 0 || pendingPlaylists.length > 0) {
-        global.SonoraStorage.savePendingBackup({
+        global.SoundArisStorage.savePendingBackup({
           tracks: unmatchedEntries,
           playlists: pendingPlaylists,
         });
       } else {
-        global.SonoraStorage.savePendingBackup(null);
+        global.SoundArisStorage.savePendingBackup(null);
       }
 
       persistState();
@@ -2790,23 +3570,24 @@
       };
     }
 
-    function exportPlaylistAsM3u8(playlist) {
-      const tracks =
-        playlist.id === "favorites"
-          ? state.tracks.filter((t) => t.favorite)
-          : playlist.id === "history"
-            ? state.playHistory.map((h) => state.trackMap.get(h.trackId)).filter(Boolean)
-            : playlist.trackIds.map((id) => state.trackMap.get(id)).filter(Boolean);
-
+    // Extended M3U8 (UTF-8): #EXTM3U header, #PLAYLIST name, then per song
+    // #EXTINF:<seconds>,<Artist> - <Title>, #EXTALB/#EXTART tags, and the file path.
+    // pathFor(track) lets the caller write folder-relative paths; default is the file name.
+    function exportPlaylistAsM3u8(playlist, pathFor) {
+      const tracks = getPlaylistTracks(playlist).filter((t) => !t.isDemo);
       if (tracks.length === 0) {
         showToast("Current playlist is empty", true);
         return null;
       }
-      const lines = ["#EXTM3U", "#PLAYLIST:" + playlist.name];
+      const clean = (s) => String(s || "").replace(/[\r\n]+/g, " ").trim();
+      const lines = ["#EXTM3U", "#PLAYLIST:" + clean(playlist.name)];
       for (const t of tracks) {
         const dur = t.duration ? Math.round(t.duration) : -1;
-        lines.push("#EXTINF:" + dur + "," + (t.artist || "Unknown") + " - " + (t.title || "Track"));
-        lines.push(t.filename || (t.title + "." + (t.format || "mp3").toLowerCase()));
+        lines.push("#EXTINF:" + dur + "," + clean(t.artist || "Unknown Artist") + " - " + clean(t.title || "Track"));
+        if (t.album) lines.push("#EXTALB:" + clean(t.album));
+        if (t.artist) lines.push("#EXTART:" + clean(t.artist));
+        const path = (pathFor && pathFor(t)) || t.filename || clean(t.title) + "." + (t.format || "mp3").toLowerCase();
+        lines.push(path);
       }
       return lines.join("\n") + "\n";
     }
@@ -2826,7 +3607,7 @@
             const lrcOk = await writeFileToDirectoryHandle(
               t.dirHandle,
               getLyricsFilename(t, ".lrc"),
-              global.SonoraLrc.exportToLrc(t, t.lyricsRaw)
+              global.SoundArisLrc.exportToLrc(t, t.lyricsRaw)
             );
             if (lrcOk) wroteCount++;
           }
@@ -2862,19 +3643,41 @@
         showToast("Synced " + wroteCount + " lyrics, story, and playlist file(s) to folder");
       } catch (err) {
         if (err && err.name === "AbortError") return;
-        showToast("Could not write to folder — try Export Backup (.sonora.json) instead", true);
+        showToast("Could not write to folder — try Export Backup (.soundaris.json) instead", true);
       }
     }
 
     function applyTheme(theme) {
       state.theme = theme === "dark" ? "dark" : "light";
       document.documentElement.setAttribute("data-theme", state.theme);
-      const metaTheme = $("metaThemeColor");
-      if (metaTheme) {
-        metaTheme.setAttribute("content", state.theme === "dark" ? "#141923" : "#eef2f6");
-      }
+      syncThemeColor();
       visualizer.redraw();
     }
+
+    // Browser / installed-app title bar colour follows the top bar of the active theme.
+    function syncThemeColor() {
+      const metaTheme = $("metaThemeColor");
+      if (!metaTheme) return;
+      const solid = (el) => {
+        if (!el) return null;
+        const c = getComputedStyle(el).backgroundColor;
+        const m = /^rgba?\(([^)]+)\)$/.exec(c);
+        if (!m) return null;
+        const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+        return parts.length > 3 && parts[3] < 0.95 ? null : c;
+      };
+      metaTheme.setAttribute(
+        "content",
+        solid(document.querySelector(".topbar")) ||
+          solid(document.querySelector(".app-shell")) ||
+          solid(document.body) ||
+          (state.theme === "dark" ? "#141923" : "#f3f5f8")
+      );
+    }
+    new MutationObserver(syncThemeColor).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-light-theme"],
+    });
 
     function bindEvents() {
       // Feature-detect folder picking (directory picker or webkitdirectory)
@@ -2899,6 +3702,11 @@
         btn.addEventListener("click", () => setMobileView(btn.dataset.mobileView));
       });
       $("mobileMiniTap").addEventListener("click", () => setMobileView("player"));
+      $("topbarMore").addEventListener("click", (event) => {
+        if (event.target instanceof Element && event.target.closest("button")) {
+          $("topbarMore").open = false;
+        }
+      });
       $("btnMiniPlayPause").addEventListener("click", togglePlayPause);
       $("btnMiniPrev").addEventListener("click", playPrev);
       $("btnMiniNext").addEventListener("click", () => playNext(false));
@@ -2968,7 +3776,9 @@
       $("btnAddFolder").addEventListener("click", async () => {
         if (typeof global.showDirectoryPicker === "function") {
           try {
-            const dirHandle = await global.showDirectoryPicker({ mode: "readwrite" });
+            // Read-only here: adding music shouldn't ask to edit files. Edit permission is
+            // requested later, only when something is saved into the folder (lyrics, playlists).
+            const dirHandle = await global.showDirectoryPicker({ mode: "read" });
             const items = await collectFilesFromDirectoryHandle(dirHandle, 0);
             await handleImportedItems(items, "folder");
             return;
@@ -3028,7 +3838,9 @@
         }
       });
       window.addEventListener("drop", async (e) => {
-        if (e.dataTransfer && ((e.dataTransfer.items && e.dataTransfer.items.length > 0) || (e.dataTransfer.files && e.dataTransfer.files.length > 0))) {
+        // Only real files from the PC; song rows dragged inside the app carry text, not files
+        if (state.dragTrackId || !e.dataTransfer || !Array.from(e.dataTransfer.types).includes("Files")) return;
+        if ((e.dataTransfer.items && e.dataTransfer.items.length > 0) || (e.dataTransfer.files && e.dataTransfer.files.length > 0)) {
           e.preventDefault();
           dragDepth = 0;
           $("dropZoneOverlay").classList.add("hidden");
@@ -3057,7 +3869,6 @@
         persistState();
       });
       $("btnFormatsInfo").addEventListener("click", () => $("formatsModal").classList.remove("hidden"));
-      $("btnFormatsLink").addEventListener("click", () => $("formatsModal").classList.remove("hidden"));
       $("btnCloseFormatsModal").addEventListener("click", () => $("formatsModal").classList.add("hidden"));
 
       // Port & Library Backup Modal
@@ -3124,12 +3935,12 @@
               continue;
             }
 
-            let meta = global.SonoraMetadata.parseFilenameMetadata(entry.name);
+            let meta = global.SoundArisMetadata.parseFilenameMetadata(entry.name);
             try {
               const headResp = await fetch(entry.url, { headers: { Range: "bytes=0-262143" } });
               if (headResp.ok) {
                 const headBlob = await headResp.blob();
-                meta = await global.SonoraMetadata.extractMetadata(headBlob, entry.name);
+                meta = await global.SoundArisMetadata.extractMetadata(headBlob, entry.name);
               }
             } catch (_e) {}
 
@@ -3215,6 +4026,8 @@
         global.location &&
         (global.location.hostname === "localhost" || global.location.hostname === "127.0.0.1")
       ) {
+        // Desktop app / local dev server only: the published website has no local folder service.
+        if (!/^(localhost|127\.0\.0\.1)$/.test(global.location.hostname)) return;
         fetch("/api/local-folders")
           .then((r) => (r.ok ? r.json() : null))
           .then((data) => {
@@ -3279,7 +4092,7 @@
 
         const container = $("eqBandsContainer");
         if (container.children.length === 0) {
-          global.SonoraDsp.EQ_LABELS.forEach((label, idx) => {
+          global.SoundArisDsp.EQ_LABELS.forEach((label, idx) => {
             const band = document.createElement("div");
             band.className = "eq-band";
             band.innerHTML =
@@ -3323,7 +4136,7 @@
 
       $("spatialPresetSelect").addEventListener("change", (e) => {
         const key = e.target.value;
-        const preset = global.SonoraDsp.SPATIAL_PRESETS[key];
+        const preset = global.SoundArisDsp.SPATIAL_PRESETS[key];
         if (preset) {
           dsp.applySettings({
             enabled: true,
@@ -3342,7 +4155,7 @@
 
       $("eqPresetSelect").addEventListener("change", (e) => {
         const key = e.target.value;
-        const preset = global.SonoraDsp.EQ_PRESETS[key];
+        const preset = global.SoundArisDsp.EQ_PRESETS[key];
         if (preset) {
           dsp.applySettings({
             enabled: true,
@@ -3401,7 +4214,7 @@
       $("btnExportBackup").addEventListener("click", () => {
         const payload = buildLibraryBackupPayload();
         const dateTag = new Date().toISOString().slice(0, 10);
-        const filename = "bharat-backup-" + dateTag + ".bharat.json";
+        const filename = "soundaris-backup-" + dateTag + ".soundaris.json";
         downloadTextFile(filename, JSON.stringify(payload, null, 2));
         showToast(
           "Exported " +
@@ -3442,18 +4255,28 @@
           showToast("Invalid or corrupted backup file", true);
         }
       });
-      $("btnExportM3u").addEventListener("click", () => {
-        const pl = getPlaylist(state.activePlaylistId);
-        const m3u = exportPlaylistAsM3u8(pl);
-        if (!m3u) return;
-        const filename = pl.name.replace(/[\\/:*?"<>|]/g, "_") + ".m3u8";
-        downloadTextFile(filename, m3u);
-        showToast("Exported " + filename);
-      });
+      $("btnExportM3u").addEventListener("click", () =>
+        savePlaylistToFile(getPlaylist(state.activePlaylistId))
+      );
       $("btnSyncAllToFolder").addEventListener("click", syncAllLibraryToFolder);
 
       // Playlists
       $("btnNewPlaylist").addEventListener("click", () => openPlaylistModal("create"));
+      $("btnOpenPlaylist").addEventListener("click", openPlaylistFile);
+      $("playlistFileInput").addEventListener("change", async (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = "";
+        if (!file) return;
+        try {
+          openPlaylistFromText(await file.text(), file.name);
+        } catch (_err) {
+          showToast("Could not open that playlist file", true);
+        }
+      });
+      $("btnSavePlaylistFile").addEventListener("click", () =>
+        savePlaylistToFile(getPlaylist(state.activePlaylistId))
+      );
+      $("btnSaveAsPlaylist").addEventListener("click", openSaveAsPlaylistModal);
       $("btnRenamePlaylist").addEventListener("click", () =>
         openPlaylistModal("rename", state.activePlaylistId)
       );
@@ -3510,9 +4333,9 @@
         } else if (!pl.system) {
           if (pl.trackIds.length === 0) return;
           openConfirmModal({
-            title: "Empty Playlist",
+            title: "Remove All Songs",
             message: 'Remove all tracks from "' + pl.name + '"? Tracks remain in All Tracks.',
-            confirmLabel: "Empty Playlist",
+            confirmLabel: "Remove All Songs",
             onConfirm: () => {
               pl.trackIds = [];
               persistState();
@@ -3543,7 +4366,7 @@
               state.currentTrackId = null;
               state.playHistory = [];
               pl.trackIds = [];
-              await global.SonoraStorage.clearTrackRecords();
+              await global.SoundArisStorage.clearTrackRecords();
               persistState();
               renderPlaylists();
               renderTrackList();
@@ -3566,8 +4389,20 @@
         if (fn) await fn();
       });
 
-      $("btnLoadDemoTracks").addEventListener("click", () => loadDemoTracksIntoLibrary(true));
-      $("btnEmptyLoadDemo").addEventListener("click", () => loadDemoTracksIntoLibrary(true));
+      // Empty library: jump to Online Radio (the Playlists tab on phones)
+      $("btnEmptyRadio").addEventListener("click", () => {
+        if (global.innerWidth <= 760) setMobileView("radio");
+        const radio = document.querySelector(".radio-section");
+        if (radio) radio.scrollIntoView({ behavior: "smooth", block: "start" });
+        const first = document.querySelector(".radio-item");
+        if (first) first.focus({ preventScroll: true });
+      });
+
+      // Phones hide the deck picker: tapping the deck switches its style instead.
+      $("deckStage").addEventListener("click", (e) => {
+        if (global.innerWidth > 760 || e.target.closest("button, a, input, select")) return;
+        $("btnCycleDeckStyle").click();
+      });
 
       // Playlist Modal
       $("btnCancelPlaylistModal").addEventListener("click", () =>
@@ -3603,12 +4438,20 @@
 
       // Seek, Volume, Speed, Visualizer
       $("seekBar").addEventListener("input", () => {
+        if (isRadioTrack(getCurrentTrack())) {
+          $("seekBar").value = 1000; // live: nothing to seek
+          return;
+        }
         state.isSeeking = true;
         const dur = audio.duration || (getCurrentTrack() && getCurrentTrack().duration) || 0;
         const target = (Number($("seekBar").value) / 1000) * dur;
         $("currentTime").textContent = formatTime(target);
       });
       $("seekBar").addEventListener("change", () => {
+        if (isRadioTrack(getCurrentTrack())) {
+          state.isSeeking = false;
+          return;
+        }
         const dur = audio.duration || 0;
         if (dur > 0) {
           audio.currentTime = (Number($("seekBar").value) / 1000) * dur;
@@ -3633,16 +4476,23 @@
       });
       $("speedSelect").addEventListener("change", (e) => {
         state.speed = Number(e.target.value) || 1;
-        audio.playbackRate = state.speed;
+        if (!isRadioTrack(getCurrentTrack())) audio.playbackRate = state.speed;
         persistState();
       });
 
-      $("btnVisualizerMode").addEventListener("click", () => {
-        const modes = ["bars", "wave", "off"];
-        const labels = { bars: "Bars", wave: "Wave", off: "Off" };
-        const next = modes[(modes.indexOf(visualizer.getMode()) + 1) % modes.length];
-        visualizer.setMode(next);
-        $("btnVisualizerMode").textContent = labels[next];
+      // Visualizer style: remembered between visits
+      const vizSelect = $("visualizerModeSelect");
+      let savedViz = "bars";
+      try {
+        savedViz = localStorage.getItem("visualizerMode") || "bars";
+      } catch (_e) {}
+      visualizer.setMode(savedViz);
+      vizSelect.value = visualizer.getMode();
+      vizSelect.addEventListener("change", () => {
+        visualizer.setMode(vizSelect.value);
+        try {
+          localStorage.setItem("visualizerMode", visualizer.getMode());
+        } catch (_e) {}
       });
 
       // Lyrics & Story Mode Tabs
@@ -3663,6 +4513,22 @@
         renderControlsState();
         renderStoryPanel();
         persistState();
+      });
+      $("lyricsModeTabs").addEventListener("keydown", (event) => {
+        const tabs = ["btnLyricsModeSynced", "btnLyricsModePlain", "btnLyricsModeStory"].map($);
+        const focusedIndex = tabs.indexOf(document.activeElement);
+        if (focusedIndex < 0) return;
+
+        let nextIndex;
+        if (event.key === "ArrowRight") nextIndex = (focusedIndex + 1) % tabs.length;
+        else if (event.key === "ArrowLeft") nextIndex = (focusedIndex - 1 + tabs.length) % tabs.length;
+        else if (event.key === "Home") nextIndex = 0;
+        else if (event.key === "End") nextIndex = tabs.length - 1;
+        else return;
+
+        event.preventDefault();
+        tabs[nextIndex].focus();
+        tabs[nextIndex].click();
       });
       $("btnOpenStoryTab").addEventListener("click", () => {
         state.lyricsVisible = true;
@@ -3740,7 +4606,7 @@
           return;
         }
         await saveTrackRecordSafe(track);
-        const lrcContent = global.SonoraLrc.exportToLrc(track, track.lyricsRaw);
+        const lrcContent = global.SoundArisLrc.exportToLrc(track, track.lyricsRaw);
         const res = await saveLyricsFile(track, ".lrc", lrcContent, true);
         if (res.mode === "folder") {
           showToast("Saved " + res.filename + " in the same folder & offline library");
@@ -3758,7 +4624,7 @@
           return;
         }
         await saveTrackRecordSafe(track);
-        const txtContent = global.SonoraLrc.exportToTxt(track, track.lyricsRaw);
+        const txtContent = global.SoundArisLrc.exportToTxt(track, track.lyricsRaw);
         const res = await saveLyricsFile(track, ".txt", txtContent, true);
         if (res.mode === "folder") {
           showToast("Saved " + res.filename + " in the same folder & offline library");
@@ -3776,7 +4642,7 @@
           showToast("Lyrics editor is empty", true);
           return;
         }
-        const txtContent = global.SonoraLrc.exportToTxt(track, raw);
+        const txtContent = global.SoundArisLrc.exportToTxt(track, raw);
         const res = await saveLyricsFile(track, ".txt", txtContent, true);
         if (res.mode !== "cancelled") {
           showToast("Saved " + res.filename);
@@ -3786,7 +4652,7 @@
       // Lyrics Editor Modal
       $("btnStampTimestamp").addEventListener("click", stampTimestampAtCursor);
       $("btnSortTimestamps").addEventListener("click", () => {
-        $("lyricsEditorTextarea").value = global.SonoraLrc.sortLrcText(
+        $("lyricsEditorTextarea").value = global.SoundArisLrc.sortLrcText(
           $("lyricsEditorTextarea").value
         );
       });
@@ -3816,6 +4682,7 @@
       // Audio element lifecycle events
       audio.addEventListener("loadedmetadata", () => {
         const track = getCurrentTrack();
+        if (isRadioTrack(track)) return;
         if (track && Number.isFinite(audio.duration) && audio.duration > 0) {
           if (Math.abs((track.duration || 0) - audio.duration) > 0.5) {
             track.duration = audio.duration;
@@ -3827,6 +4694,17 @@
       });
 
       audio.addEventListener("timeupdate", () => {
+        const liveTrack = getCurrentTrack();
+        if (isRadioTrack(liveTrack)) {
+          // Show how long you've been listening; there's no song position on live radio.
+          if (liveTrack._t0 == null) liveTrack._t0 = audio.currentTime || 0;
+          const listened = Math.max(0, (audio.currentTime || 0) - liveTrack._t0);
+          $("currentTime").textContent = formatTime(listened);
+          $("totalTime").textContent = "LIVE";
+          $("tapeCounter").textContent =
+            String(Math.floor(listened / 60) % 100).padStart(2, "0") + ":" + String(Math.floor(listened % 60)).padStart(2, "0");
+          return;
+        }
         const dur = audio.duration || 0;
         const formattedCur = formatTime(audio.currentTime);
         if (!state.isSeeking) {
@@ -3843,9 +4721,30 @@
       });
 
       audio.addEventListener("ended", () => playNext(true));
+
+      // Lets decorations react to playback (the heart in the credit line beats while music plays).
+      const markPlaying = () => document.documentElement.classList.toggle("is-playing", !audio.paused && !audio.ended);
+      ["play", "playing", "pause", "ended", "emptied"].forEach((ev) => audio.addEventListener(ev, markPlaying));
+      // Live radio: show "Connecting…" while the stream buffers.
+      audio.addEventListener("waiting", () => {
+        if (!isRadioTrack(getCurrentTrack())) return;
+        state.radioBuffering = true;
+        renderNowPlaying();
+      });
+      audio.addEventListener("playing", () => {
+        if (!isRadioTrack(getCurrentTrack())) return;
+        radioRetry = 0;
+        state.radioBuffering = false;
+        renderNowPlaying();
+      });
+
       audio.addEventListener("error", async () => {
         if (!audio.src) return;
         const track = getCurrentTrack();
+        if (isRadioTrack(track)) {
+          if (!hls) handleRadioFailure(track); // hls.js reports its own errors
+          return;
+        }
         if (track && !track._fallbackTried && state.isPlaying) {
           const status = await tryFallbackAudioDecode(track);
           if (status === "playing") return;
@@ -3877,6 +4776,8 @@
         if (e.code === "Space") {
           e.preventDefault();
           togglePlayPause();
+        } else if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && isRadioTrack(getCurrentTrack())) {
+          e.preventDefault(); // live radio can't seek
         } else if (e.key === "ArrowRight") {
           e.preventDefault();
           audio.currentTime = Math.min(audio.duration || 0, (audio.currentTime || 0) + 5);
@@ -3913,11 +4814,24 @@
       });
     }
 
+    // Lets the View menu (js/layout.js) show or hide lyrics per layout. Saving waits until the
+    // library has loaded, so an early call can't overwrite the saved song order.
+    let appReady = false;
+    global.soundarisLyrics = {
+      isVisible: () => state.lyricsVisible,
+      setVisible(visible) {
+        if (state.lyricsVisible === Boolean(visible)) return;
+        state.lyricsVisible = Boolean(visible);
+        renderControlsState();
+        if (appReady) persistState();
+      },
+    };
+
     async function init() {
       renderFormatSupport();
       bindEvents();
 
-      const saved = global.SonoraStorage.loadAppState();
+      const saved = global.SoundArisStorage.loadAppState();
       if (saved) {
         if (Array.isArray(saved.playlists)) {
           for (const p of saved.playlists) {
@@ -3968,7 +4882,7 @@
       audio.playbackRate = state.speed;
 
       // Load user-saved tracks from IndexedDB (supports direct fileHandle, PC stream, or stored Blob)
-      const storedTracks = await global.SonoraStorage.loadAllTrackRecords();
+      const storedTracks = await global.SoundArisStorage.loadAllTrackRecords();
       const localRootsToVerify = new Set();
       for (const rec of storedTracks) {
         if (!rec || (!rec.blob && !rec.fileHandle && !(rec.localRoot && rec.localRel))) continue;
@@ -3997,6 +4911,7 @@
           fileSize: rec.fileSize || (normalizedBlob && normalizedBlob.size) || 0,
           fileHandle: rec.fileHandle || null,
           dirHandle: rec.dirHandle || null,
+          rootHandle: rec.rootHandle || null,
           localRoot: rec.localRoot || "",
           localRel: rec.localRel || "",
           blob: normalizedBlob,
@@ -4028,12 +4943,7 @@
         getPlaylist("all").trackIds = saved.allOrder.filter((id) => state.trackMap.has(id));
       }
 
-      // If no user tracks yet, load built-in demo tracks so the app works immediately
-      if (state.tracks.length === 0) {
-        loadDemoTracksIntoLibrary(false);
-      } else {
-        syncAllPlaylistOrder();
-      }
+      syncAllPlaylistOrder();
 
       if (!state.playlists.some((p) => p.id === state.activePlaylistId)) {
         state.activePlaylistId = "all";
@@ -4055,6 +4965,12 @@
       } else {
         renderNowPlaying();
       }
+      appReady = true;
+
+      // Installed as an app: Chrome grants permanent storage without asking.
+      if (state.tracks.some((t) => !t.isDemo) && global.matchMedia && global.matchMedia("(display-mode: standalone)").matches) {
+        requestPersistentStorage();
+      }
 
       // Register Service Worker for Android PWA offline/installability when served over HTTP(S)
       if (
@@ -4066,6 +4982,9 @@
         navigator.serviceWorker.register("sw.js").catch(() => {});
       }
     }
+
+    // Hooks for the Online Radio section (js/radio.js)
+    global.soundarisPlayer = { playStation, togglePlayPause, setRadioNowPlaying };
 
     init();
   }

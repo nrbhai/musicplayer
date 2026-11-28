@@ -178,7 +178,7 @@
     return body;
   }
 
-  global.SonoraLrc = {
+  global.SoundArisLrc = {
     parseLyrics,
     findActiveLineIndex,
     formatTimestamp,

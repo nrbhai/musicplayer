@@ -368,7 +368,7 @@
     return encodeInt16ChunksToWavBlob([pcm], length, numChannels, sampleRate);
   }
 
-  global.SonoraFlac = {
+  global.SoundArisFlac = {
     decodeFlacToWavBlob,
     audioBufferToWavBlob,
   };

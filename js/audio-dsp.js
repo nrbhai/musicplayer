@@ -82,10 +82,16 @@
     return buffer;
   }
 
+  // Touch devices (phones, tablets) and Safari start on the native audio path.
+  const nativeFirst =
+    isSafariBrowser() || (typeof global.matchMedia === "function" && global.matchMedia("(pointer: coarse)").matches);
+
   function createAudioDsp(audioEl) {
     let ctx = null;
     let source = null;
     let analyser = null;
+    let vuAnalyserL = null;
+    let vuAnalyserR = null;
     let eqFilters = [];
     let subBassFilter = null;
     let clarityFilter = null;
@@ -94,10 +100,17 @@
     let gainRR = null;
     let gainLR = null;
     let gainRL = null;
+    let preGain = null;
+    let limiter = null;
     let ambienceConvolver = null;
     let ambienceGain = null;
+    let ambienceSource = null;
+    let ambienceConnected = false;
+    let ambienceOffTimer = null;
     let dryGain = null;
+    let mixBus = null;
     let compressor = null;
+    let levelerConnected = false;
     let initialized = false;
 
     const currentSettings = {
@@ -120,16 +133,35 @@
 
     function initGraph() {
       if (initialized) return true;
-      // On Safari, defer attaching MediaElementAudioSourceNode until user enables an EQ/Spatial effect
-      if (isSafariBrowser() && !hasActiveProcessing(currentSettings)) {
+      // Safari and phones play through the device's native audio path until an EQ/FX effect is
+      // switched on. Routing through Web Audio with nothing to do only adds real-time deadlines,
+      // which phones occasionally miss: that is heard as a crackle.
+      if (nativeFirst && !hasActiveProcessing(currentSettings)) {
         return false;
       }
       const AudioCtx = global.AudioContext || global.webkitAudioContext;
       if (!AudioCtx || !audioEl) return false;
 
       try {
-        ctx = new AudioCtx();
+        // Audio buffer size. Every effect must finish within the buffer's length, or the music
+        // stutters. "playback" sounds large but Chrome gives it only ~20 ms, which a phone's audio
+        // thread overruns whenever the system briefly pauses it (core switching, thermal
+        // throttling, other apps). So touch devices ask for 150 ms by number, and desktops keep
+        // "playback". The extra delay is unnoticeable in a music player; pause and volume react
+        // a sixth of a second later at most.
+        const hints = nativeFirst ? [0.15, "playback"] : ["playback"];
+        for (const latencyHint of hints) {
+          try {
+            ctx = new AudioCtx({ latencyHint });
+            break;
+          } catch (_e) {}
+        }
+        if (!ctx) ctx = new AudioCtx(); // older Safari takes no options
         source = ctx.createMediaElementSource(audioEl);
+
+        // Pre-amp: turned down by about as much as the EQ/effects boost, so boosts never clip.
+        preGain = ctx.createGain();
+        preGain.gain.value = 1;
 
         // 10-band EQ
         eqFilters = EQ_FREQUENCIES.map((freq, idx) => {
@@ -192,11 +224,12 @@
 
         // Post-DSP Analyser for visualizer
         analyser = ctx.createAnalyser();
-        analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.8;
+        analyser.fftSize = 2048; // fine frequency detail for the visualizer (1024 bins)
+        analyser.smoothingTimeConstant = 0.7;
 
-        // Connect chain: source -> eqFilters -> subBass -> clarity -> air -> stereo matrix -> dry/wet -> compressor -> analyser -> destination
-        let tail = source;
+        // Connect chain: source -> preGain -> eqFilters -> subBass -> clarity -> air -> stereo matrix -> dry/wet -> mixBus -> (leveler) -> limiter -> analyser -> destination
+        source.connect(preGain);
+        let tail = preGain;
         for (const f of eqFilters) {
           tail.connect(f);
           tail = f;
@@ -217,13 +250,41 @@
         gainLR.connect(merger, 0, 1);
 
         merger.connect(dryGain);
-        merger.connect(ambienceConvolver);
+        // The reverb is only wired in while Ambience is turned up (see applyNodes): a convolver is
+        // one of the heaviest audio effects and would otherwise run all the time.
+        ambienceSource = merger;
         ambienceConvolver.connect(ambienceGain);
 
-        dryGain.connect(compressor);
-        ambienceGain.connect(compressor);
-        compressor.connect(analyser);
+        // Final safety limiter: catches any peak that would still go past full scale.
+        limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -1;
+        limiter.knee.value = 0;
+        limiter.ratio.value = 20;
+        limiter.attack.value = 0.001;
+        limiter.release.value = 0.1;
+
+        // dry + reverb meet in mixBus. The Leveler compressor sits between mixBus and the limiter
+        // only while Leveler is on (see applyNodes): it costs about as much as the whole 10-band EQ.
+        mixBus = ctx.createGain();
+        dryGain.connect(mixBus);
+        ambienceGain.connect(mixBus);
+        compressor.connect(limiter);
+        mixBus.connect(limiter);
+        levelerConnected = false;
+        limiter.connect(analyser);
         analyser.connect(ctx.destination);
+
+        // Stereo taps for the VU meters: same post-DSP signal, split into L and R
+        const vuSplitter = ctx.createChannelSplitter(2);
+        vuAnalyserL = ctx.createAnalyser();
+        vuAnalyserR = ctx.createAnalyser();
+        vuAnalyserL.fftSize = 512;
+        vuAnalyserR.fftSize = 512;
+        vuAnalyserL.smoothingTimeConstant = 0;
+        vuAnalyserR.smoothingTimeConstant = 0;
+        limiter.connect(vuSplitter);
+        vuSplitter.connect(vuAnalyserL, 0);
+        vuSplitter.connect(vuAnalyserR, 1);
 
         initialized = true;
         applyNodes();
@@ -231,6 +292,8 @@
       } catch (_err) {
         initialized = false;
         analyser = null;
+        vuAnalyserL = null;
+        vuAnalyserR = null;
         return false;
       }
     }
@@ -270,14 +333,50 @@
       const wet = active ? (currentSettings.ambience / 100) * 0.34 : 0;
       ambienceGain.gain.setTargetAtTime(wet, now, 0.02);
 
-      if (active && currentSettings.leveler) {
-        compressor.threshold.setTargetAtTime(-24, now, 0.03);
-        compressor.knee.setTargetAtTime(18, now, 0.03);
-        compressor.ratio.setTargetAtTime(6, now, 0.03);
-      } else {
-        compressor.threshold.setTargetAtTime(-2, now, 0.03);
-        compressor.knee.setTargetAtTime(4, now, 0.03);
-        compressor.ratio.setTargetAtTime(1.2, now, 0.03);
+      // Headroom: the largest boost in the chain (EQ band, sub-bass, clarity/air, stereo widening),
+      // up to 12 dB. Turning the input down by that much keeps boosted music below full scale.
+      const subDb = active ? (currentSettings.subBass / 100) * 9 : 0;
+      const clarityDb = active ? (currentSettings.clarity / 100) * 5.5 : 0;
+      const bandDb = active ? Math.max(0, ...currentSettings.bands) : 0;
+      const widenDb = width > 0 ? 20 * Math.log10(1 + width) : 0;
+      const boostDb = Math.max(bandDb, subDb) + 0.5 * clarityDb + widenDb + (wet > 0 ? 1 : 0);
+      // 75% of the boost: real music rarely peaks in every boosted band at once, and the limiter
+      // below catches the rest, so effects don't sound quieter than playing without them.
+      const headroomDb = Math.min(12, 0.75 * boostDb);
+      preGain.gain.setTargetAtTime(Math.pow(10, -headroomDb / 20), now, 0.05);
+      clearTimeout(ambienceOffTimer);
+      if (wet > 0 && !ambienceConnected) {
+        ambienceSource.connect(ambienceConvolver);
+        ambienceConnected = true;
+      } else if (wet === 0 && ambienceConnected) {
+        // let the reverb fade out first, then take it out of the chain
+        ambienceOffTimer = setTimeout(() => {
+          if (ambienceConnected && ambienceGain.gain.value < 0.001) {
+            try {
+              ambienceSource.disconnect(ambienceConvolver);
+            } catch (_e) {}
+            ambienceConnected = false;
+          }
+        }, 400);
+      }
+
+      // Leveler: route through the compressor only while it is switched on.
+      const wantLeveler = active && currentSettings.leveler;
+      if (wantLeveler && !levelerConnected) {
+        compressor.threshold.value = -24;
+        compressor.knee.value = 18;
+        compressor.ratio.value = 6;
+        mixBus.connect(compressor);
+        try {
+          mixBus.disconnect(limiter);
+        } catch (_e) {}
+        levelerConnected = true;
+      } else if (!wantLeveler && levelerConnected) {
+        mixBus.connect(limiter);
+        try {
+          mixBus.disconnect(compressor);
+        } catch (_e) {}
+        levelerConnected = false;
       }
     }
 
@@ -325,15 +424,25 @@
       return analyser;
     }
 
-    return {
+    // Returns { left, right } AnalyserNodes for the VU meters, or null before the graph exists
+    function getStereoAnalysers() {
+      return vuAnalyserL && vuAnalyserR ? { left: vuAnalyserL, right: vuAnalyserR } : null;
+    }
+
+    const api = {
       resume,
       applySettings,
       getSettings,
       getAnalyserNode,
+      getStereoAnalysers,
     };
+
+    // Expose the live instance so the VU meters (loaded separately) can find it
+    global.SoundArisDspActive = api;
+    return api;
   }
 
-  global.SonoraDsp = {
+  global.SoundArisDsp = {
     EQ_FREQUENCIES,
     EQ_LABELS,
     EQ_PRESETS,
