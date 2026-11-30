@@ -5938,9 +5938,9 @@ html.lay-compact .credit-pill {
 }
 
 /* =========================================================================
-   Side rail: Playlists panel + Online Radio panel
-   Wide screens (1600px+): two columns side by side.
-   Laptops / tablets: one column, the two panels stacked.
+   Side rail: Playlists panel on top, Online Radio panel below (50 / 50),
+   one column on every computer and tablet. (A side-by-side version overlapped
+   the player in the desktop app's older Chromium, so it was removed.)
    Phones: each panel is its own tab (see the phone rules further down).
    ========================================================================= */
 .side-rail {
@@ -5955,7 +5955,7 @@ html.lay-compact .credit-pill {
   min-width: 0;
   min-height: 0;
 }
-/* Stacked (laptops, tablets): Playlists and Radio split the height 50 / 50 */
+/* Playlists and Radio split the height 50 / 50 */
 .side-rail > .sidebar,
 .side-rail > .radio-panel {
   flex: 1 1 0;
@@ -5968,17 +5968,10 @@ html.hide-radio .side-rail > .sidebar {
   flex: 1 1 auto;
   max-height: none;
 }
+/* Big screens: a slightly wider column, so station names fit */
 @media (min-width: 1600px) {
   html:not(.lay-compact) .side-rail {
-    flex-direction: row;
-    width: auto;
-  }
-  html:not(.lay-compact) .side-rail > .sidebar {
-    flex: 0 0 clamp(210px, 12vw, 250px);
-    max-height: none;
-  }
-  html:not(.lay-compact) .side-rail > .radio-panel {
-    flex: 0 0 clamp(240px, 14vw, 290px);
+    width: clamp(250px, 15vw, 290px);
   }
 }
 @media (max-width: 1379px) and (min-width: 761px) {
