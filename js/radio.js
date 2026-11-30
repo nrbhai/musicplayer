@@ -1770,24 +1770,47 @@
     return li;
   }
 
+  // Search box above the list: matches name, tagline, city/language and group
+  const fold = (t) =>
+    String(t || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "");
+  function matchesFilter(s, words) {
+    if (!words.length) return true;
+    const hay = fold([s.name, s.tagline, s.location, s.group, s.description].join(" "));
+    return words.every((w) => hay.includes(w));
+  }
+
   function render() {
     const list = document.getElementById("radioList");
     if (!list) return;
+    const input = document.getElementById("radioSearch");
+    const words = fold(input ? input.value : "").split(/\s+/).filter(Boolean);
     const scrollTop = list.scrollTop;
     list.innerHTML = "";
-    const favs = STATIONS.filter((s) => favorites.has(s.id));
+    const shown = STATIONS.filter((s) => matchesFilter(s, words));
+    const favs = shown.filter((s) => favorites.has(s.id));
     const groups = (favs.length ? [["Favourites", favs]] : []).concat(
-      GROUPS.map((g) => [g, STATIONS.filter((s) => s.group === g && !favorites.has(s.id))])
+      GROUPS.map((g) => [g, shown.filter((s) => s.group === g && !favorites.has(s.id))])
     );
+    let any = false;
     for (const [label, stations] of groups) {
       if (!stations.length) continue;
+      any = true;
       const head = document.createElement("li");
       head.className = "radio-group-label";
       head.textContent = label;
       list.appendChild(head);
       stations.forEach((s) => list.appendChild(stationRow(s)));
     }
-    list.scrollTop = scrollTop;
+    if (!any) {
+      const empty = document.createElement("li");
+      empty.className = "radio-empty";
+      empty.textContent = "No stations match “" + (input ? input.value.trim() : "") + "”.";
+      list.appendChild(empty);
+    }
+    list.scrollTop = words.length ? 0 : scrollTop;
 
     // Channel count in the Live badge next to the "Online Radio" heading ("● 108 LIVE"),
     // from the stations actually listed.
@@ -1813,5 +1836,17 @@
     render,
   };
 
-  document.addEventListener("DOMContentLoaded", render);
+  document.addEventListener("DOMContentLoaded", () => {
+    render();
+    const input = document.getElementById("radioSearch");
+    if (input) {
+      input.addEventListener("input", render);
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && input.value) {
+          input.value = "";
+          render();
+        }
+      });
+    }
+  });
 })(window);

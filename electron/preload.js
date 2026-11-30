@@ -7,4 +7,5 @@ contextBridge.exposeInMainWorld("soundarisDesktop", {
   setLayout: (mode) => ipcRenderer.invoke("layout:set", mode),
   fitHeight: (height) => ipcRenderer.invoke("layout:fit", height),
   setOnTop: (on) => ipcRenderer.invoke("layout:onTop", Boolean(on)),
+  pickFolder: () => ipcRenderer.invoke("dialog:pickFolder"),
 });

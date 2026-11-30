@@ -260,7 +260,12 @@
     }
 
     function getVisibleTracks() {
-      const playlist = getPlaylist(state.activePlaylistId);
+      return getListTracks(state.activePlaylistId, state.searchQuery);
+    }
+
+    // Songs of one list (a playlist, Favorites or History), narrowed by a search text
+    function getListTracks(playlistId, searchQuery) {
+      const playlist = getPlaylist(playlistId);
       let list;
       if (playlist.id === "favorites") {
         list = state.tracks.filter((t) => t.favorite);
@@ -275,7 +280,7 @@
         list = playlist.trackIds.map((id) => state.trackMap.get(id)).filter(Boolean);
       }
 
-      const q = state.searchQuery.trim().toLowerCase();
+      const q = String(searchQuery || "").trim().toLowerCase();
       if (!q) return list;
       return list.filter(
         (t) =>
@@ -528,6 +533,7 @@
 
         row.addEventListener("click", (e) => {
           if (e.target.closest(".track-row-actions")) return;
+          startQueueFromView();
           playTrackById(track.id, true);
         });
 
@@ -641,6 +647,15 @@
       const rightScale = (0.38 + progress * 0.56).toFixed(3);
       stage.style.setProperty("--tape-left", leftScale);
       stage.style.setProperty("--tape-right", rightScale);
+    }
+
+    // Phone layout (tabs at the bottom): narrow screens, and phones held sideways.
+    // Keep in step with the same media query in styles.css.
+    const PHONE_QUERY = "(max-width: 760px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse)";
+    function isPhoneLayout() {
+      return typeof global.matchMedia === "function"
+        ? global.matchMedia(PHONE_QUERY).matches
+        : global.innerWidth <= 760;
     }
 
     function setMobileView(view) {
@@ -1461,6 +1476,7 @@
       if (!track) {
         const visible = getVisibleTracks();
         if (visible.length > 0) {
+          startQueueFromView();
           await playTrackById(visible[0].id, true);
         } else {
           showToast("Add or load a track to start playing");
@@ -1548,8 +1564,36 @@
       else playCurrentAudio();
     }
 
+    // ---- Play queue: the list a song was started from ----
+    // Next / Previous walk the list you pressed play in, not whatever list is on screen now.
+    // So opening another playlist or typing a search doesn't change what plays next, and
+    // History (which moves each song to the top as it starts) can't bounce between two songs.
+    let playQueue = null; // { playlistId, query, ids (History only: frozen order) }
+
+    function uniqueTracks(list) {
+      const seen = new Set();
+      return list.filter((t) => t && !t.isRadio && !seen.has(t.id) && seen.add(t.id));
+    }
+
+    function startQueueFromView() {
+      const playlistId = state.activePlaylistId;
+      playQueue = {
+        playlistId,
+        query: state.searchQuery,
+        // History reorders itself on every play, so its order is frozen when you press play
+        ids: playlistId === "history" ? uniqueTracks(getVisibleTracks()).map((t) => t.id) : null,
+      };
+    }
+
     function getPlaybackQueue() {
-      const visible = getVisibleTracks();
+      if (playQueue && state.playlists.some((p) => p.id === playQueue.playlistId)) {
+        const list = playQueue.ids
+          ? playQueue.ids.map((id) => state.trackMap.get(id)).filter(Boolean)
+          : getListTracks(playQueue.playlistId, playQueue.query);
+        const queue = uniqueTracks(list);
+        if (queue.some((t) => t.id === state.currentTrackId)) return queue;
+      }
+      const visible = uniqueTracks(getVisibleTracks());
       if (visible.length > 0) return visible;
       return state.tracks;
     }
@@ -1680,40 +1724,140 @@
       return n.length >= 3 && normKey(hay).includes(n);
     }
 
-    async function fetchFirstWikipediaSnippet(queries, check) {
+    // Several exact titles in ONE request (missing pages simply come back empty, no 404s).
+    // Returns the articles that exist, in the order asked, without disambiguation pages.
+    async function fetchWikiPages(titles) {
+      const list = uniqueQueries(titles).slice(0, 20);
+      if (list.length === 0) return [];
+      const url =
+        "https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1" +
+        "&prop=extracts|pageimages|pageprops&exintro=1&explaintext=1&pithumbsize=320&ppprop=disambiguation" +
+        "&titles=" +
+        encodeURIComponent(list.join("|"));
+      const resp = await fetch(url);
+      if (!resp.ok) return [];
+      const q = ((await resp.json()) || {}).query || {};
+      const hop = (arr) => new Map((arr || []).map((x) => [x.from, x.to]));
+      const normalized = hop(q.normalized);
+      const redirects = hop(q.redirects);
+      const byTitle = new Map(Object.values(q.pages || {}).map((p) => [p.title, p]));
+      const out = [];
+      for (const t of list) {
+        const t1 = normalized.get(t) || t;
+        const p = byTitle.get(redirects.get(t1) || t1);
+        if (!p || "missing" in p || !p.extract || (p.pageprops && "disambiguation" in p.pageprops)) continue;
+        // First paragraph, like the article preview (a second one if the first is very short)
+        const paras = p.extract.split(/\n+/).filter((x) => x.trim());
+        let extract = paras[0] || "";
+        if (extract.length < 160 && paras[1]) extract += " " + paras[1];
+        // Plain-text extracts keep the shells of removed pronunciation guides: "Name (; born …)"
+        extract = extract
+          .replace(/\(\s*[;,]\s*/g, "(")
+          .replace(/\s*\(\s*\)/g, "")
+          .replace(/\s{2,}/g, " ")
+          .trim();
+        out.push({
+          title: p.title,
+          extract,
+          url: "https://en.wikipedia.org/wiki/" + encodeURIComponent(p.title.replace(/ /g, "_")),
+          thumbnail: p.thumbnail && p.thumbnail.source ? p.thumbnail.source : "",
+        });
+      }
+      return out;
+    }
+
+    // First of these exact titles that exists and passes `accept` (or, when `prefer` is given,
+    // the first accepted one that also passes `prefer`)
+    async function fetchWikiByTitles(titles, accept, prefer) {
+      const pages = (await fetchWikiPages(titles).catch(() => [])).filter((s) => !accept || accept(s));
+      return (prefer && pages.find(prefer)) || pages[0] || null;
+    }
+
+    async function fetchFirstWikipediaSnippet(queries, check, accept) {
       for (const q of queries) {
-        const hit = await fetchWikipediaSnippet(q).catch(() => null);
-        if (hit && (!check || check(hit))) return hit;
+        const hit = await fetchWikipediaSnippet(q, check, accept).catch(() => null);
+        if (hit) return hit;
       }
       return null;
     }
 
-    async function fetchWikipediaSnippet(query) {
+    // Full-text search, then the top few results (not just the first) whose title passes
+    // `check` and whose article text passes `accept`. Same-named songs and films are often
+    // not the top hit, and a title alone can't tell two songs called "Tere Bina" apart.
+    async function fetchWikipediaSnippet(query, check, accept) {
       const searchUrl =
-        "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=1&utf8=1&format=json&origin=*&srsearch=" +
+        "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=6&utf8=1&format=json&origin=*&srsearch=" +
         encodeURIComponent(query);
       const sResp = await fetch(searchUrl);
       if (!sResp.ok) return null;
       const sData = await sResp.json();
-      const hit = sData && sData.query && sData.query.search && sData.query.search[0];
-      if (!hit || !hit.title) return null;
+      const hits = ((sData && sData.query && sData.query.search) || []).filter(
+        (h) => h && h.title && (!check || check(h))
+      );
+      return fetchWikiByTitles(
+        hits.slice(0, 4).map((h) => h.title),
+        accept
+      );
+    }
 
-      const sumUrl =
-        "https://en.wikipedia.org/api/rest_v1/page/summary/" + encodeURIComponent(hit.title);
-      const sumResp = await fetch(sumUrl);
-      if (!sumResp.ok) return null;
-      const sumData = await sumResp.json();
-      if (!sumData || !sumData.extract) return null;
-      return {
-        title: sumData.title || hit.title,
-        extract: sumData.extract,
-        url:
-          (sumData.content_urls &&
-            sumData.content_urls.desktop &&
-            sumData.content_urls.desktop.page) ||
-          "https://en.wikipedia.org/wiki/" + encodeURIComponent(hit.title.replace(/ /g, "_")),
-        thumbnail: sumData.thumbnail && sumData.thumbnail.source ? sumData.thumbnail.source : "",
-      };
+    // Indian film / music wording: SoundAris is mostly used for Indian songs, so when two
+    // articles fit equally (Guru 2006 British documentary vs Guru 2007 Hindi film) prefer this.
+    const INDIAN_RE =
+      /\b(Indian|Hindi|Bollywood|Tamil|Telugu|Malayalam|Kannada|Marathi|Bengali|Punjabi|Gujarati|Bhojpuri|Odia|Assamese|Urdu|Pakistani)\b/i;
+
+    // ---- Which Wikipedia article is really about this song / film / singer ----
+    const MUSICIAN_RE =
+      /\b(singer|musician|composer|band|rapper|vocalist|playback|lyricist|songwriter|music director|duo|group|DJ|record producer)\b/i;
+
+    function findSongArticle(title, film, singer) {
+      // When we know the film or singer, the article must name one of them: that is what
+      // tells two songs with the same name apart.
+      const accept = (s) =>
+        mentions(s.title, title) && (!film && !singer ? true : mentions(s.extract, film) || mentions(s.extract, singer));
+      return (async () =>
+        (await fetchWikiByTitles([title + " (song)", film ? title + " (" + film + " song)" : ""], accept)) ||
+        (await fetchFirstWikipediaSnippet(
+          uniqueQueries([
+            singer ? '"' + title + '" "' + singer + '" song' : "",
+            film ? '"' + title + '" "' + film + '" song' : "",
+            title + " song",
+          ]),
+          (h) => mentions(h.title, title),
+          accept
+        )))();
+    }
+
+    function findFilmArticle(film, year) {
+      const fk = normKey(film);
+      const accept = (s) =>
+        !/^list of/i.test(s.title) && normKey(s.title).startsWith(fk) && /\b(film|movie)\b/i.test(s.extract);
+      const y = Number(year) || 0;
+      // Soundtracks often come out a year before or after the film
+      const yearTitles = y ? [y, y + 1, y - 1].map((n) => film + " (" + n + " film)") : [];
+      const indian = (s) => INDIAN_RE.test(s.extract);
+      return (async () =>
+        (await fetchWikiByTitles(
+          yearTitles.concat([film + " (Indian film)", film + " (Hindi film)", film + " (film)"]),
+          accept,
+          indian
+        )) ||
+        (await fetchFirstWikipediaSnippet(
+          uniqueQueries([y ? film + " " + y + " Indian film" : "", '"' + film + '" film', film + " Indian film"]),
+          (h) => mentions(h.title, film) && !/^list of/i.test(h.title),
+          accept
+        )) ||
+        (await fetchWikiByTitles([film], accept)))();
+    }
+
+    function findSingerArticle(name) {
+      const accept = (s) => MUSICIAN_RE.test(s.extract);
+      return (async () =>
+        (await fetchWikiByTitles(
+          [name, name + " (singer)", name + " (musician)", name + " (band)", name + " (composer)"],
+          accept,
+          (s) => INDIAN_RE.test(s.extract)
+        )) ||
+        (await fetchFirstWikipediaSnippet([name + " singer", name], (h) => mentions(h.title, name), accept)))();
     }
 
     async function imageUrlToDataUri(url) {
@@ -1784,62 +1928,108 @@
         .trim();
     }
 
-    async function fetchSongAndArtistStory(track, silent, filmOverride) {
+    // Songs on iTunes (Indian store first: it has the film soundtracks), one entry per
+    // song + singer + album, so same-named songs from different films are listed separately.
+    async function searchItunesSongs(term, limit) {
+      const url =
+        "https://itunes.apple.com/search?country=IN&entity=song&limit=" +
+        (limit || 25) +
+        "&term=" +
+        encodeURIComponent(term);
+      const data = await fetch(url)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+      const list = data && Array.isArray(data.results) ? data.results : [];
+      const seen = new Set();
+      return list.filter((r) => {
+        if (!r || !r.trackName) return false;
+        const key = normKey(r.trackName) + "|" + normKey(r.artistName) + "|" + normKey(r.collectionName);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    }
+
+    // The bits of an iTunes result worth keeping with the story ("Matched to: …")
+    function storyMatchFromItunes(r) {
+      if (!r) return null;
+      return {
+        trackName: r.trackName || "",
+        artistName: r.artistName || "",
+        collectionName: r.collectionName || "",
+        year: r.releaseDate ? String(r.releaseDate).slice(0, 4) : "",
+        genre: r.primaryGenreName || "",
+        artwork: r.artworkUrl100 || r.artworkUrl60 || "",
+      };
+    }
+
+    // opts (all optional):
+    //   string                     film name typed by the user (older callers)
+    //   { title, artist, film }    what to search for instead of the file's own tags
+    //   { pick }                   the exact song the user chose from the match list
+    // Without opts, a previous choice saved with the story is reused, so Refresh keeps it.
+    async function fetchSongAndArtistStory(track, silent, opts) {
       if (!track) return;
       if (state.storyLoadingTrackId === track.id) return;
+      if (typeof opts === "string") opts = { film: opts };
+      const prev = track.story || {};
+      if (!opts && prev.query) opts = { ...prev.query, pick: prev.pinned ? prev.match : null };
+      opts = opts || {};
       state.storyLoadingTrackId = track.id;
       if (state.currentTrackId === track.id && state.lyricsMode === "story") {
         renderStoryPanel();
       }
 
-      const artist = track.artist && track.artist !== "Unknown Artist" ? track.artist : "";
-      const cleanTitle = cleanSongTitle(track.title) || track.title;
-      const songQueries = uniqueQueries([
-        artist ? '"' + cleanTitle + '" "' + artist + '" song' : cleanTitle + " song",
-        cleanTitle + " song",
-      ]);
-
+      const pick = opts.pick || null;
+      const tagArtist = track.artist && track.artist !== "Unknown Artist" ? track.artist : "";
+      const artist = (opts.artist || "").trim() || (pick && pick.artistName) || tagArtist;
+      const cleanTitle =
+        (opts.title || "").trim() || (pick && pick.trackName) || cleanSongTitle(track.title) || track.title;
       try {
-        // Step 1: song name -> soundtrack (film) and singer, from iTunes
-        const itunesRes = await fetch(
-          "https://itunes.apple.com/search?term=" + encodeURIComponent(cleanTitle) + "&entity=song&limit=10"
-        )
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null);
-        const results = itunesRes && Array.isArray(itunesRes.results) ? itunesRes.results : [];
-        // Accept an iTunes match only when the title (and the singer, if the file has one) really match
-        const titleKey = normKey(cleanTitle);
-        const itunesItem =
-          results.find((r) => {
+        // Step 1: song name (+ singer) -> soundtrack (film) and singer, from iTunes
+        let itunesItem = pick;
+        let ambiguous = 0;
+        if (!itunesItem) {
+          let results = await searchItunesSongs(cleanTitle + (artist ? " " + artist : ""), 25);
+          if (artist && results.length === 0) results = await searchItunesSongs(cleanTitle, 25);
+          // Accept an iTunes match only when the title (and the singer, if known) really match
+          const titleKey = normKey(cleanTitle);
+          const matches = results.filter((r) => {
             const t = normKey(r.trackName);
             const titleOk = titleKey.length >= 3 && (artist ? t.includes(titleKey) : t === titleKey);
             const artistOk = !artist || normKey(r.artistName).includes(normKey(artist));
             return titleOk && artistOk;
-          }) || null;
+          });
+          const wantFilm = normKey(opts.film || filmFromTitle(track.title));
+          const raw =
+            (wantFilm && matches.find((r) => normKey(r.collectionName).includes(wantFilm))) || matches[0] || null;
+          itunesItem = storyMatchFromItunes(raw);
+          // Same name, different songs (other films / singers): say so, so the user can pick
+          if (!artist && !wantFilm) {
+            const distinct = new Set(matches.map((r) => normKey(r.artistName) + "|" + normKey(cleanFilmName(r.collectionName))));
+            if (distinct.size > 1) ambiguous = distinct.size;
+          }
+        }
 
-        // Film priority: typed by you > "(From 'X')" in the title > iTunes soundtrack > album tag
+        // Film priority: typed by you > "(From 'X')" in the title > chosen/iTunes soundtrack > album tag
         const itunesFilm = itunesItem && itunesItem.collectionName ? cleanFilmName(itunesItem.collectionName) : "";
         const filmName =
-          filmOverride ||
+          (opts.film || "").trim() ||
           filmFromTitle(track.title) ||
           itunesFilm ||
           (track.album && track.album !== "SoundAris" && track.album !== "Bharat Music Player" ? track.album : "");
-        const filmQueries = filmName ? uniqueQueries(['"' + filmName + '" film', filmName + " Indian film"]) : [];
-
-        // Step 2: singer (file tag first, else the singer found from the film's soundtrack)
+        // Step 2: singer (typed / chosen / file tag first, else the singer found from the soundtrack)
         const singerName = artist || (itunesItem && itunesItem.artistName) || "";
-        const artistQuery = singerName ? singerName + " singer musician band" : "";
+        // "Lata Mangeshkar & Mohammed Rafi" -> look up the first singer
+        const leadSinger = (singerName.split(/\s*(?:,|&|\band\b|\bfeat\.?|\bft\.?)\s*/i)[0] || singerName).trim();
+        // Only a film/singer we are sure about may be used to tell same-named songs apart
+        const sureSinger = artist || (itunesItem && (pick || !ambiguous) ? leadSinger : "");
+        const sureFilm = (opts.film || "").trim() || filmFromTitle(track.title) || (pick || !ambiguous ? itunesFilm : "");
 
         const [songWiki, filmWiki, artistWiki] = await Promise.all([
-          fetchFirstWikipediaSnippet(songQueries, (h) => mentions(h.title, cleanTitle)),
-          filmQueries.length
-            ? fetchFirstWikipediaSnippet(filmQueries, (h) => mentions(h.title, filmName))
-            : Promise.resolve(null),
-          artistQuery
-            ? fetchWikipediaSnippet(artistQuery)
-                .then((h) => (h && singerName && mentions(h.title, singerName) ? h : null))
-                .catch(() => null)
-            : Promise.resolve(null),
+          findSongArticle(cleanTitle, sureFilm, sureSinger ? leadSinger : "").catch(() => null),
+          filmName ? findFilmArticle(filmName, itunesItem && itunesItem.year).catch(() => null) : Promise.resolve(null),
+          leadSinger ? findSingerArticle(leadSinger).catch(() => null) : Promise.resolve(null),
         ]);
 
         const remoteThumb = (artistWiki && artistWiki.thumbnail) || "";
@@ -1855,16 +2045,24 @@
           filmSummary: filmWiki ? filmWiki.extract : "",
           filmUrl: filmWiki ? filmWiki.url : "",
           filmSinger: (itunesItem && itunesItem.artistName) || "",
+          singerName,
           artistSummary: artistWiki ? artistWiki.extract : "",
           artistUrl: artistWiki ? artistWiki.url : "",
           artistImage: cachedThumb || remoteThumb,
-          genre: (itunesItem && itunesItem.primaryGenreName) || "",
-          releaseYear: itunesItem && itunesItem.releaseDate ? itunesItem.releaseDate.slice(0, 4) : "",
+          genre: (itunesItem && itunesItem.genre) || "",
+          releaseYear: (itunesItem && itunesItem.year) || "",
+          match: itunesItem || null,
+          // What the user asked for (kept so Refresh searches the same way)
+          query: opts.title || opts.artist || opts.film || pick
+            ? { title: opts.title || "", artist: opts.artist || "", film: opts.film || "" }
+            : null,
+          pinned: Boolean(pick),
+          ambiguous,
           noInfo: !(songWiki || filmWiki || artistWiki || itunesItem),
           fetchedAt: Date.now(),
         };
 
-        const old = track.story || {};
+        const old = prev;
         if (nextStory.noInfo && (old.songSummary || old.artistSummary || old.filmSummary)) {
           if (!silent) showToast("No new details found, so your saved story was kept");
           return;
@@ -1875,7 +2073,7 @@
 
         if (!silent) {
           if (!nextStory.songSummary && !nextStory.artistSummary && !nextStory.genre) {
-            showToast("No Wikipedia story found — type the film name in the story box");
+            showToast("No story found — use Find the right song to search by singer or film");
           } else {
             showToast("Downloaded & saved song & singer info offline");
           }
@@ -1913,6 +2111,163 @@
         lines.push("", "=== LINER NOTE ===", track.customNote);
       }
       return lines.filter((l, i, arr) => !(l === "" && arr[i - 1] === "")).join("\n").trim() + "\n";
+    }
+
+    // ---- "Find the right song": search by title / singer / film and pick the exact recording ----
+    let storyFinder = null; // { trackId, title, artist, film, results, loading, searched }
+
+    function openStoryFinder(track) {
+      const story = track.story || {};
+      const q = story.query || {};
+      const tagArtist = track.artist && track.artist !== "Unknown Artist" ? track.artist : "";
+      storyFinder = {
+        trackId: track.id,
+        title: q.title || cleanSongTitle(track.title) || track.title || "",
+        artist: q.artist || tagArtist,
+        film: q.film || filmFromTitle(track.title) || "",
+        results: [],
+        loading: false,
+        searched: false,
+      };
+      renderStoryPanel();
+      runStoryFinderSearch(track);
+      // Bring the finder into view and put the cursor in the first box
+      requestAnimationFrame(() => {
+        const el = document.querySelector(".story-finder");
+        if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      });
+    }
+
+    async function runStoryFinderSearch(track) {
+      const f = storyFinder;
+      if (!f || f.trackId !== track.id) return;
+      const term = [f.title, f.artist, f.film].map((s) => s.trim()).filter(Boolean).join(" ");
+      if (!term) {
+        showToast("Type a song name, singer or film first", true);
+        return;
+      }
+      f.loading = true;
+      renderStoryPanel();
+      let results = await searchItunesSongs(term, 40);
+      // Nothing for title + singer + film together: try the title with each one on its own
+      if (results.length === 0 && f.title.trim() && (f.artist.trim() || f.film.trim())) {
+        const [a, b] = await Promise.all([
+          f.artist.trim() ? searchItunesSongs(f.title + " " + f.artist, 25) : Promise.resolve([]),
+          f.film.trim() ? searchItunesSongs(f.title + " " + f.film, 25) : Promise.resolve([]),
+        ]);
+        results = a.concat(b);
+      }
+      if (storyFinder !== f) return; // closed or reopened meanwhile
+      // Songs whose title matches what was typed come first
+      const tk = normKey(f.title);
+      results.sort((x, y) => {
+        const sx = tk && normKey(x.trackName).includes(tk) ? 0 : 1;
+        const sy = tk && normKey(y.trackName).includes(tk) ? 0 : 1;
+        return sx - sy;
+      });
+      f.results = results.slice(0, 30);
+      f.loading = false;
+      f.searched = true;
+      if (state.currentTrackId === track.id) renderStoryPanel();
+    }
+
+    function buildStoryFinder(track) {
+      const f = storyFinder;
+      const box = document.createElement("div");
+      box.className = "story-finder";
+      box.innerHTML =
+        '<div class="story-finder-head"><span class="story-card-label">Find the right song</span>' +
+        '<button type="button" class="btn btn-xs btn-ghost" data-act="close">Close</button></div>' +
+        '<div class="story-finder-fields">' +
+        '<label><span>Song</span><input class="lyrics-search-input" data-k="title" type="text" placeholder="Song name" /></label>' +
+        '<label><span>Singer</span><input class="lyrics-search-input" data-k="artist" type="text" placeholder="e.g. Kishore Kumar" /></label>' +
+        '<label><span>Film / album</span><input class="lyrics-search-input" data-k="film" type="text" placeholder="e.g. Aradhana" /></label>' +
+        "</div>" +
+        '<div class="story-finder-actions">' +
+        '<button type="button" class="btn btn-xs btn-primary" data-act="search">Search</button>' +
+        '<button type="button" class="btn btn-xs btn-secondary" data-act="use" title="Look up the story with exactly what you typed, without picking a song from the list">Use what I typed</button>' +
+        "</div>" +
+        '<div class="story-finder-results" role="list"></div>';
+
+      box.querySelectorAll("input[data-k]").forEach((inp) => {
+        inp.value = f[inp.dataset.k] || "";
+        inp.addEventListener("input", () => {
+          f[inp.dataset.k] = inp.value;
+        });
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") runStoryFinderSearch(track);
+        });
+      });
+      box.querySelector('[data-act="close"]').addEventListener("click", () => {
+        storyFinder = null;
+        renderStoryPanel();
+      });
+      box.querySelector('[data-act="search"]').addEventListener("click", () => runStoryFinderSearch(track));
+      box.querySelector('[data-act="use"]').addEventListener("click", () => {
+        const opts = { title: f.title.trim(), artist: f.artist.trim(), film: f.film.trim() };
+        if (!opts.title && !opts.artist && !opts.film) {
+          showToast("Type a song name, singer or film first", true);
+          return;
+        }
+        storyFinder = null;
+        fetchSongAndArtistStory(track, false, opts);
+      });
+
+      const list = box.querySelector(".story-finder-results");
+      if (f.loading) {
+        list.innerHTML = '<p class="story-finder-note">Searching…</p>';
+      } else if (f.searched && f.results.length === 0) {
+        list.innerHTML =
+          '<p class="story-finder-note">No songs found. Try fewer words, only the singer, or the film name — or press “Use what I typed”.</p>';
+      } else {
+        const current = (track.story && track.story.match) || null;
+        f.results.forEach((r) => {
+          const film = cleanFilmName(r.collectionName || "");
+          const year = r.releaseDate ? String(r.releaseDate).slice(0, 4) : "";
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "story-finder-item";
+          btn.setAttribute("role", "listitem");
+          const isCurrent =
+            current &&
+            normKey(current.trackName) === normKey(r.trackName) &&
+            normKey(current.artistName) === normKey(r.artistName) &&
+            normKey(current.collectionName) === normKey(r.collectionName);
+          if (isCurrent) btn.classList.add("is-current");
+          const img = document.createElement("img");
+          img.alt = "";
+          img.loading = "lazy";
+          img.width = 40;
+          img.height = 40;
+          if (r.artworkUrl60 || r.artworkUrl100) img.src = r.artworkUrl60 || r.artworkUrl100;
+          const textWrap = document.createElement("span");
+          textWrap.className = "story-finder-item-text";
+          const t1 = document.createElement("span");
+          t1.className = "story-finder-item-title";
+          t1.textContent = r.trackName;
+          // Film/album gets its own line: it is what tells same-named songs apart
+          const t2 = document.createElement("span");
+          t2.className = "story-finder-item-film";
+          t2.textContent = [film, year].filter(Boolean).join(" · ");
+          const t3 = document.createElement("span");
+          t3.className = "story-finder-item-sub";
+          t3.textContent = r.artistName;
+          textWrap.append(t1, t2, t3);
+          btn.append(img, textWrap);
+          if (isCurrent) {
+            const tag = document.createElement("span");
+            tag.className = "mini-tag has-lyrics";
+            tag.textContent = "Current";
+            btn.appendChild(tag);
+          }
+          btn.addEventListener("click", () => {
+            storyFinder = null;
+            fetchSongAndArtistStory(track, false, { pick: storyMatchFromItunes(r) });
+          });
+          list.appendChild(btn);
+        });
+      }
+      return box;
     }
 
     function renderStoryPanel() {
@@ -1962,33 +2317,53 @@
         (story.fetchedAt ? '<span class="mini-tag has-lyrics">Saved offline ✓</span>' : "");
       container.appendChild(bar);
 
-      if (!isLoading && story.noInfo && story.fetchedAt) {
-        const note = document.createElement("div");
-        note.className = "story-empty-note";
-        note.textContent = "No info found for this song. Type the film name below to try again.";
-        container.appendChild(note);
+      // Which song the story was matched to, with a way to correct it
+      if (!isLoading && story.fetchedAt && !story.cleared) {
+        const m = story.match;
+        const info = document.createElement("div");
+        info.className = "story-match" + (story.ambiguous && !story.pinned ? " is-warning" : "");
+        const text = document.createElement("p");
+        text.className = "story-match-text";
+        const describe = (x) =>
+          x.trackName +
+          " — " +
+          x.artistName +
+          (x.collectionName ? " · " + cleanFilmName(x.collectionName) : "") +
+          (x.year ? " (" + x.year + ")" : "");
+        if (story.ambiguous && !story.pinned) {
+          text.textContent =
+            story.ambiguous +
+            " different songs share this name. Showing " +
+            (m ? describe(m) : "one of them") +
+            ". Is it the right one?";
+        } else if (m) {
+          text.textContent = (story.pinned ? "Your choice: " : "Matched to: ") + describe(m);
+        } else {
+          text.textContent = story.noInfo
+            ? "No info found for this song."
+            : "Not matched to a specific recording.";
+        }
+        info.appendChild(text);
+        if (!storyFinder || storyFinder.trackId !== track.id) {
+          const fix = document.createElement("button");
+          fix.type = "button";
+          fix.className = "btn btn-xs btn-secondary";
+          fix.textContent = m || story.ambiguous ? "Wrong song? Find the right one" : "Find the right song";
+          fix.addEventListener("click", () => openStoryFinder(track));
+          info.appendChild(fix);
+        }
+        container.appendChild(info);
       }
 
-      if (!isLoading && !story.songSummary && !story.artistSummary && !story.filmSummary) {
-        const filmRow = document.createElement("div");
-        filmRow.className = "story-film-row";
-        filmRow.innerHTML =
-          '<input id="storyFilmInput" class="lyrics-search-input" type="text" placeholder="Film or album name, e.g. Aradhana" />' +
-          '<button type="button" class="btn btn-xs btn-secondary" id="btnStoryFilmSearch">Search film</button>';
-        container.appendChild(filmRow);
-        const filmInput = filmRow.querySelector("#storyFilmInput");
-        const runFilmSearch = () => {
-          const f = filmInput.value.trim();
-          if (!f) {
-            showToast("Type a film or album name first", true);
-            return;
-          }
-          fetchSongAndArtistStory(track, false, f);
-        };
-        filmRow.querySelector("#btnStoryFilmSearch").addEventListener("click", runFilmSearch);
-        filmInput.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") runFilmSearch();
-        });
+      if (!isLoading && storyFinder && storyFinder.trackId === track.id) {
+        container.appendChild(buildStoryFinder(track));
+      } else if (!isLoading && !story.fetchedAt) {
+        const findBtn = document.createElement("button");
+        findBtn.type = "button";
+        findBtn.className = "btn btn-xs btn-ghost story-finder-open";
+        findBtn.textContent = "Search by singer or film instead";
+        findBtn.addEventListener("click", () => openStoryFinder(track));
+        container.appendChild(findBtn);
       }
 
       bar.querySelector("#btnFetchStory").disabled = isLoading;
@@ -2019,7 +2394,7 @@
         persistState();
         renderPlaylists();
         renderTrackList();
-        if (window.innerWidth <= 760) setMobileView("library");
+        if (isPhoneLayout()) setMobileView("library");
       });
 
       // About the Song Card
@@ -2033,7 +2408,9 @@
         '<p class="story-card-text">' +
         escapeHtml(
           story.songSummary ||
-            "No song history fetched yet. Click Find Song & Singer Story to pull a snippet from Wikipedia."
+            (story.fetchedAt && !story.cleared
+              ? "Wikipedia has no article about this particular song. The film and singer details are below."
+              : "No song history fetched yet. Click Find Song & Singer Story to pull a snippet from Wikipedia.")
         ) +
         "</p>" +
         (story.songUrl
@@ -2070,7 +2447,7 @@
         '<div class="story-artist-header">' +
         thumbHtml +
         '<h4 class="story-card-title">' +
-        escapeHtml(track.artist || story.filmSinger || "Unknown Artist") +
+        escapeHtml(story.singerName || track.artist || story.filmSinger || "Unknown Artist") +
         "</h4>" +
         "</div>" +
         '<p class="story-card-text">' +
@@ -3774,6 +4151,18 @@
       $("btnAddFiles").addEventListener("click", pickFilesDirectly);
       $("btnEmptyAddFiles").addEventListener("click", pickFilesDirectly);
       $("btnAddFolder").addEventListener("click", async () => {
+        // Desktop app: the Windows folder dialog, then songs stream straight from that folder
+        // through the app's own local service (no copying, no browser permission prompts).
+        const desktop = global.soundarisDesktop;
+        if (desktop && typeof desktop.pickFolder === "function") {
+          try {
+            const folderPath = await desktop.pickFolder();
+            if (folderPath) await loadPcFolderDirect(folderPath);
+            return;
+          } catch (_err) {
+            // Older desktop build without the folder dialog: use the browser picker below
+          }
+        }
         if (typeof global.showDirectoryPicker === "function") {
           try {
             // Read-only here: adding music shouldn't ask to edit files. Edit permission is
@@ -3871,11 +4260,10 @@
       $("btnFormatsInfo").addEventListener("click", () => $("formatsModal").classList.remove("hidden"));
       $("btnCloseFormatsModal").addEventListener("click", () => $("formatsModal").classList.add("hidden"));
 
-      // Port & Library Backup Modal
-      // Direct PC Folder Streaming (Zero Upload / Zero Copy via local server)
+      // Desktop app folders: songs stream straight from disk through the app's local service
+      // (nothing is copied). Lyrics and stories are saved back into the same folder.
       async function loadPcFolderDirect(dirPath) {
-        const statusEl = $("pcFolderStatus");
-        statusEl.textContent = "Scanning folder directly from PC...";
+        showToast("Reading folder…");
         try {
           const resp = await fetch("/api/local-scan", {
             method: "POST",
@@ -3888,7 +4276,7 @@
           const files = Array.isArray(data.files) ? data.files : [];
           const audioEntries = files.filter((f) => f.isAudio);
           if (audioEntries.length === 0) {
-            statusEl.textContent = "No audio files found in that folder.";
+            showToast("No songs found in that folder", true);
             return;
           }
 
@@ -3994,61 +4382,13 @@
           persistState();
           renderPlaylists();
           renderTrackList();
-          $("pcFolderModal").classList.add("hidden");
-          showToast(
-            'Linked PC folder "' + data.folderName + '" (' + audioEntries.length + " songs streaming directly)"
-          );
+          showToast('Added folder "' + data.folderName + '" (' + audioEntries.length + " songs, playing from disk)");
           if (!state.currentTrackId && firstTrackId) {
             await playTrackById(firstTrackId, false);
           }
         } catch (err) {
-          statusEl.textContent = err && err.message ? err.message : "Could not load PC folder.";
+          showToast(err && err.message ? err.message : "Could not read that folder", true);
         }
-      }
-
-      $("btnPcFolder").addEventListener("click", () => {
-        $("pcFolderStatus").textContent = "";
-        $("pcFolderModal").classList.remove("hidden");
-        setTimeout(() => $("pcFolderPathInput").focus(), 20);
-      });
-      $("btnClosePcFolderModal").addEventListener("click", () =>
-        $("pcFolderModal").classList.add("hidden")
-      );
-      $("btnLoadPcFolder").addEventListener("click", () => {
-        const p = $("pcFolderPathInput").value.trim();
-        if (p) loadPcFolderDirect(p);
-      });
-      $("pcFolderPathInput").addEventListener("keydown", (e) => {
-        if (e.key === "Enter") $("btnLoadPcFolder").click();
-      });
-
-      if (
-        global.location &&
-        (global.location.hostname === "localhost" || global.location.hostname === "127.0.0.1")
-      ) {
-        // Desktop app / local dev server only: the published website has no local folder service.
-        if (!/^(localhost|127\.0\.0\.1)$/.test(global.location.hostname)) return;
-        fetch("/api/local-folders")
-          .then((r) => (r.ok ? r.json() : null))
-          .then((data) => {
-            if (!data || !Array.isArray(data.folders)) return;
-            $("btnPcFolder").classList.remove("hidden");
-            const wrap = $("pcSuggestedFolders");
-            wrap.innerHTML = "";
-            data.folders.forEach((folderPath) => {
-              const btn = document.createElement("button");
-              btn.type = "button";
-              btn.className = "btn btn-xs btn-secondary";
-              btn.textContent = folderPath.split(/[\\/]/).pop() || folderPath;
-              btn.title = folderPath;
-              btn.addEventListener("click", () => {
-                $("pcFolderPathInput").value = folderPath;
-                loadPcFolderDirect(folderPath);
-              });
-              wrap.appendChild(btn);
-            });
-          })
-          .catch(() => {});
       }
 
       $("btnBackupModal").addEventListener("click", () => $("backupModal").classList.remove("hidden"));
@@ -4391,7 +4731,7 @@
 
       // Empty library: jump to Online Radio (the Playlists tab on phones)
       $("btnEmptyRadio").addEventListener("click", () => {
-        if (global.innerWidth <= 760) setMobileView("radio");
+        if (isPhoneLayout()) setMobileView("radio");
         const radio = document.querySelector(".radio-section");
         if (radio) radio.scrollIntoView({ behavior: "smooth", block: "start" });
         const first = document.querySelector(".radio-item");
@@ -4400,7 +4740,7 @@
 
       // Phones hide the deck picker: tapping the deck switches its style instead.
       $("deckStage").addEventListener("click", (e) => {
-        if (global.innerWidth > 760 || e.target.closest("button, a, input, select")) return;
+        if (!isPhoneLayout() || e.target.closest("button, a, input, select")) return;
         $("btnCycleDeckStyle").click();
       });
 
@@ -4536,7 +4876,7 @@
         renderControlsState();
         renderStoryPanel();
         persistState();
-        if (window.innerWidth <= 760) setMobileView("lyrics");
+        if (isPhoneLayout()) setMobileView("lyrics");
       });
       $("btnLyricsOptionsToggle").addEventListener("click", () => {
         $("lyricsOptionsBar").classList.toggle("hidden");
@@ -4843,7 +5183,8 @@
         }
         if (saved.activePlaylistId) state.activePlaylistId = saved.activePlaylistId;
         state.shuffle = Boolean(saved.shuffle);
-        if (saved.repeat) state.repeat = saved.repeat;
+        // "Repeat one" is for the current listen only: a fresh start always moves on to the next song
+        if (saved.repeat) state.repeat = saved.repeat === "one" ? "off" : saved.repeat;
         if (typeof saved.volume === "number") state.volume = saved.volume;
         state.muted = Boolean(saved.muted);
         if (typeof saved.speed === "number") state.speed = saved.speed;
@@ -4929,14 +5270,18 @@
         state.trackMap.set(track.id, track);
       }
 
+      // The local service forgets which folders it may read when the app restarts: re-allow
+      // them before anything plays, or the first song from a saved folder would be refused.
       if (localRootsToVerify.size > 0) {
-        for (const lr of localRootsToVerify) {
-          fetch("/api/local-scan", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ dir: lr }),
-          }).catch(() => {});
-        }
+        await Promise.all(
+          Array.from(localRootsToVerify).map((lr) =>
+            fetch("/api/local-scan", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ dir: lr }),
+            }).catch(() => {})
+          )
+        );
       }
 
       if (saved && Array.isArray(saved.allOrder)) {

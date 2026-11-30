@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, ipcMain, screen } = require("electron");
+const { app, BrowserWindow, shell, ipcMain, screen, dialog } = require("electron");
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -164,6 +164,18 @@ ipcMain.handle("layout:onTop", (event, on) => {
   if (win && windowState.layout === "compact") win.setAlwaysOnTop(windowState.onTop, "floating");
   saveWindowState();
   return windowState.onTop;
+});
+
+// Add Folder in the desktop app: the normal Windows folder dialog. Only the chosen path goes back
+// to the page; the songs are then played straight from that folder (nothing is copied).
+ipcMain.handle("dialog:pickFolder", async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const result = await dialog.showOpenDialog(win, {
+    title: "Choose a music folder",
+    properties: ["openDirectory"],
+  });
+  if (result.canceled || !result.filePaths || !result.filePaths[0]) return null;
+  return result.filePaths[0];
 });
 
 function startLocalServer() {

@@ -3,7 +3,7 @@
  * Each layout keeps its own list of visible sections in localStorage ("layoutPrefs").
  * The <head> script applies the same classes before first paint, so there is no flash:
  *   html.lay-compact            compact mini-player layout
- *   html.hide-<part>            sidebar | tracks | deck | viz is hidden
+ *   html.hide-<part>            sidebar (playlists) | radio | tracks | deck | viz is hidden
  * Lyrics use the app's own toggle (#btnToggleLyrics / .workspace.lyrics-collapsed).
  *
  * In the desktop app (window.soundarisDesktop from electron/preload.js) Full opens the window
@@ -16,10 +16,10 @@
   "use strict";
 
   const KEY = "layoutPrefs";
-  const CLASS_PARTS = ["sidebar", "tracks", "deck", "viz"];
+  const CLASS_PARTS = ["sidebar", "radio", "tracks", "deck", "viz"];
   const DEFAULTS = {
-    full: { sidebar: true, tracks: true, deck: true, viz: true, lyrics: true },
-    compact: { sidebar: false, tracks: false, deck: false, viz: true, lyrics: false },
+    full: { sidebar: true, radio: true, tracks: true, deck: true, viz: true, lyrics: true },
+    compact: { sidebar: false, radio: false, tracks: false, deck: false, viz: true, lyrics: false },
   };
 
   const desktop = global.soundarisDesktop || null;

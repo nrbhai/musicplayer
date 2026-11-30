@@ -148,7 +148,8 @@ function createLocalMediaHandler() {
     if (req.method === "POST" && reqUrl.pathname === "/api/local-scan") {
       try {
         const body = await readJsonBody(req);
-        let dirInput = (body.dir || "").trim();
+        // Windows "Copy as path" wraps the path in quotes
+        let dirInput = String(body.dir || "").trim().replace(/^["']+|["']+$/g, "").trim();
         if (!dirInput) {
           sendJson(res, 400, { error: "Folder path is required" });
           return true;

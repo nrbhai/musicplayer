@@ -407,14 +407,15 @@ summary:focus-visible {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(210px, 250px) minmax(0, 1fr) minmax(300px, 340px);
+  /* side rail (sizes itself) | player | lyrics */
+  grid-template-columns: auto minmax(0, 1fr) clamp(260px, 24vw, 340px);
   gap: 14px;
   padding: 14px;
   overflow: hidden;
 }
 
 .workspace.lyrics-collapsed {
-  grid-template-columns: minmax(210px, 250px) minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
 }
 
 .workspace.lyrics-collapsed .lyrics-panel {
@@ -2447,6 +2448,7 @@ input[type="range"] {
 }
 
 .story-card,
+.story-finder,
 .dsp-section {
   background: var(--bg-panel);
   border: 1px solid var(--border);
@@ -2656,10 +2658,18 @@ input[type="range"] {
 }
 
 /* Responsive */
+/* Laptops and landscape tablets keep three columns (lyrics on the right).
+   Portrait tablets: the lyrics move to a strip under the player. */
 @media (max-width: 1379px) {
   .workspace {
-    grid-template-columns: minmax(190px, 220px) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(160px, 220px);
+    gap: 12px;
+    padding: 12px;
+  }
+}
+@media (max-width: 999px) {
+  .workspace {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(150px, min(220px, 24vh));
     gap: 12px;
     padding: 12px;
   }
@@ -2682,7 +2692,7 @@ input[type="range"] {
   
 }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   .app-shell {
     height: 100vh;
     height: 100dvh;
@@ -2731,7 +2741,14 @@ input[type="range"] {
     overflow: hidden;
   }
 
-  /* Android Mobile Tab Switching: Player | Playlists | Lyrics */
+  /* Phones: the side rail's two panels become separate tabs */
+  .workspace > .side-rail {
+    display: contents;
+  }
+
+  /* Android Mobile Tab Switching: Player | Playlists | Radio | Lyrics */
+  body[data-mobile-view="player"] .radio-panel,
+  body[data-mobile-view="lyrics"] .radio-panel,
   body[data-mobile-view="player"] .sidebar,
   body[data-mobile-view="player"] .playlist-section,
   body[data-mobile-view="player"] .lyrics-panel {
@@ -3431,8 +3448,25 @@ input[type="range"] {
 }
 
 .track-row {
-  padding: 6px 11px;
-  margin-bottom: 2px;
+  padding: 2px 10px;
+  margin-bottom: 1px;
+}
+.track-row .track-action-btn {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 5px;
+}
+.track-row .track-row-sub {
+  margin-top: 0;
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .track-row {
+    padding: 4px 10px;
+  }
+  .track-row .track-action-btn {
+    min-width: 36px;
+    min-height: 36px;
+  }
 }
 
 /* ---- VU Meters as a Deck menu option: shown only when selected ---- */
@@ -3668,6 +3702,140 @@ input[type="range"] {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Story panel: which recording the story was matched to, and the "Find the right song" box */
+.story-match {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.story-match.is-warning {
+  border-color: color-mix(in srgb, #d97706 55%, transparent);
+  background: color-mix(in srgb, #f59e0b 10%, transparent);
+}
+.story-match-text {
+  flex: 1 1 220px;
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.story-finder-open {
+  align-self: flex-start;
+}
+.story-finder {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+.story-finder-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.story-finder-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.story-finder-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.story-finder-fields label > span {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.story-finder-fields input {
+  width: 100%;
+  min-width: 0;
+}
+.story-finder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.story-finder-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 340px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.story-finder-note {
+  margin: 4px 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+.story-finder-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.story-finder-item:hover {
+  background: var(--bg-hover, rgba(0, 0, 0, 0.05));
+}
+.story-finder-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.story-finder-item.is-current {
+  border-color: var(--accent);
+}
+.story-finder-item img {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--border);
+}
+.story-finder-item-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.story-finder-item-title,
+.story-finder-item-film,
+.story-finder-item-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.story-finder-item-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.story-finder-item-film {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.story-finder-item-sub {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
 }
 
 /* Story panel: blank note when no verified info was found */
@@ -4925,7 +5093,8 @@ html[data-light-theme="glassmorphism"]:not([data-theme="dark"]) #visualizerCanva
   width: 100%;
 }
 
-@container np-info (inline-size < 560px) {
+/* Title + visualizer side by side down to 420px; below that they stack */
+@container np-info (inline-size < 420px) {
   .np-head {
     flex-direction: column;
   }
@@ -4933,8 +5102,9 @@ html[data-light-theme="glassmorphism"]:not([data-theme="dark"]) #visualizerCanva
   .np-head .visualizer-row {
     width: 100%;
   }
+}
 
-  
+@container np-info (inline-size < 560px) {
   .controls-row {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
@@ -5046,7 +5216,7 @@ html[data-light-theme] .np-head #visualizerCanvas {
 }
 
 /* Narrow card: everything stacks; the visualizer keeps a generous fixed height */
-@container np-info (inline-size < 560px) {
+@container np-info (inline-size < 420px) {
   html[data-light-theme] .np-head .visualizer-row {
     flex: 0 0 auto;
   }
@@ -5173,13 +5343,15 @@ body.is-dragging-song .playlist-item.drop-target {
 /* =========================================================================
    Layout: hidden sections + Compact player (driven by js/layout.js)
    html.lay-compact      compact mini-player layout
-   html.hide-<part>      sidebar | codecs | tracks | deck | viz hidden
+   html.hide-<part>      sidebar (playlists) | radio | tracks | deck | viz hidden
    html.lay-measure      temporary: lay out at natural height so the
                          desktop window can be sized to fit
    ========================================================================= */
 
 /* ---------- Hidden sections (both layouts) ---------- */
-html.hide-sidebar .workspace > .sidebar,
+html.hide-sidebar .side-rail > .sidebar,
+html.hide-radio .side-rail > .radio-panel,
+html.hide-sidebar.hide-radio .workspace > .side-rail,
 html.hide-tracks #playlistSection,
 html.hide-deck .np-deck-toolbar,
 html.hide-deck #deckStage,
@@ -5200,16 +5372,16 @@ html.hide-viz .np-head .visualizer-row {
 }
 
 /* ---------- Full layout: let the grid close the gaps ---------- */
-html:not(.lay-compact).hide-sidebar .workspace {
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 340px);
+html:not(.lay-compact).hide-sidebar.hide-radio .workspace {
+  grid-template-columns: minmax(0, 1fr) clamp(260px, 24vw, 340px);
 }
-html:not(.lay-compact).hide-sidebar .workspace.lyrics-collapsed {
+html:not(.lay-compact).hide-sidebar.hide-radio .workspace.lyrics-collapsed {
   grid-template-columns: minmax(0, 1fr);
 }
 
-@media (max-width: 1379px) and (min-width: 761px) {
-  html:not(.lay-compact).hide-sidebar .workspace,
-  html:not(.lay-compact).hide-sidebar .workspace.lyrics-collapsed {
+@media (max-width: 999px) and (min-width: 761px) {
+  html:not(.lay-compact).hide-sidebar.hide-radio .workspace,
+  html:not(.lay-compact).hide-sidebar.hide-radio .workspace.lyrics-collapsed {
     grid-template-columns: minmax(0, 1fr);
   }
   /* No empty lyrics row when the lyrics panel is closed. */
@@ -5230,7 +5402,6 @@ html.lay-compact .mobile-mini-bar,
 html.lay-compact .brand-subtitle,
 html.lay-compact #btnAddFiles,
 html.lay-compact #btnAddFolder,
-html.lay-compact #btnPcFolder,
 html.lay-compact #topbarMore,
 html.lay-compact #themeSelect,
 html.lay-compact #btnToggleLyrics,
@@ -5292,7 +5463,11 @@ html.lay-compact .workspace.lyrics-collapsed {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+html.lay-compact .workspace > .side-rail {
+  display: contents;
+}
 html.lay-compact .workspace > *,
+html.lay-compact .side-rail > *,
 html.lay-compact .center-column > * {
   flex: 0 0 auto;
 }
@@ -5304,7 +5479,8 @@ html.lay-compact .center-column {
 }
 
 /* Scrolling sections get a sensible height and share any extra room. */
-html.lay-compact .workspace > .sidebar {
+html.lay-compact .side-rail > .sidebar,
+html.lay-compact .side-rail > .radio-panel {
   max-height: 420px;
 }
 html.lay-compact:not(.hide-tracks) .center-column {
@@ -5744,7 +5920,7 @@ html.lay-compact .credit-pill {
   font-size: 0.74rem;
   padding: 4px 14px;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   .app-credit {
     padding: 0 10px 6px;
   }
@@ -5762,13 +5938,74 @@ html.lay-compact .credit-pill {
 }
 
 /* =========================================================================
-   Sidebar: compact, scrollable playlists + Online Radio
+   Side rail: Playlists panel + Online Radio panel
+   Wide screens (1600px+): two columns side by side.
+   Laptops / tablets: one column, the two panels stacked.
+   Phones: each panel is its own tab (see the phone rules further down).
    ========================================================================= */
-/* Playlists keep their natural height (scrolling after ~6 rows); the radio list takes what's left. */
+.side-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+  width: clamp(210px, 17vw, 250px);
+}
+.side-rail > .panel {
+  min-width: 0;
+  min-height: 0;
+}
+/* Stacked (laptops, tablets): Playlists and Radio split the height 50 / 50 */
+.side-rail > .sidebar,
+.side-rail > .radio-panel {
+  flex: 1 1 0;
+}
+.side-rail > .sidebar {
+  max-height: none;
+}
+.side-rail > .sidebar:only-child,
+html.hide-radio .side-rail > .sidebar {
+  flex: 1 1 auto;
+  max-height: none;
+}
+@media (min-width: 1600px) {
+  html:not(.lay-compact) .side-rail {
+    flex-direction: row;
+    width: auto;
+  }
+  html:not(.lay-compact) .side-rail > .sidebar {
+    flex: 0 0 clamp(210px, 12vw, 250px);
+    max-height: none;
+  }
+  html:not(.lay-compact) .side-rail > .radio-panel {
+    flex: 0 0 clamp(240px, 14vw, 290px);
+  }
+}
+@media (max-width: 1379px) and (min-width: 761px) {
+  .side-rail {
+    width: clamp(212px, 19vw, 244px);
+    gap: 12px;
+  }
+  .side-rail > .panel > .panel-header {
+    padding-inline: 12px;
+  }
+}
+@media (max-width: 999px) and (min-width: 761px) {
+  /* Lyrics sit under the player only, so Playlists + Radio keep the full height */
+  html:not(.lay-compact) .workspace > .side-rail {
+    grid-row: 1 / -1;
+  }
+  html:not(.lay-compact) .workspace > .lyrics-panel {
+    grid-column: 2;
+  }
+  html:not(.lay-compact).hide-sidebar.hide-radio .workspace > .lyrics-panel {
+    grid-column: 1 / -1;
+  }
+}
+
 .sidebar .playlist-list {
-  flex: 0 0 auto;
-  min-height: 84px;
-  max-height: min(232px, 34%);
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 6px 8px;
   gap: 2px;
 }
@@ -5778,29 +6015,52 @@ html .sidebar .playlist-list .playlist-item {
   font-size: 0.84rem;
 }
 
-.radio-section {
-  flex: 1 1 0;
-  min-height: 160px;
+.radio-panel {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--border);
-}
-.radio-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px 16px 4px;
 }
 .radio-header h2 {
-  margin: 0;
-  font-family: var(--font-sans, inherit);
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
   white-space: nowrap;
+}
+.radio-search {
+  position: relative;
+  flex-shrink: 0;
+  padding: 8px 10px 4px;
+}
+.radio-search svg {
+  position: absolute;
+  left: 20px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+.radio-search input {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px 0 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--bg-input, var(--bg-panel));
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8rem;
+}
+.radio-search input::placeholder {
+  color: var(--text-muted);
+}
+.radio-search input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.radio-empty {
+  padding: 14px 8px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
 }
 /* Channel count inside the Live badge: "● 108 LIVE" */
 .radio-count {
@@ -5855,10 +6115,10 @@ html[data-theme="dark"] .radio-live-badge {
 .radio-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   width: 100%;
-  min-height: 44px;
-  padding: 5px 8px;
+  min-height: 38px;
+  padding: 3px 8px;
   border: 0;
   border-radius: var(--radius-sm, 10px);
   background: transparent;
@@ -5880,9 +6140,9 @@ html[data-theme="dark"] .radio-live-badge {
 }
 .radio-art {
   flex: none;
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
 }
 .radio-text {
@@ -6013,7 +6273,7 @@ html[data-theme="dark"] .now-playing.is-live #totalTime {
 }
 
 /* Phones: the Playlists tab has room for both lists (the codec box is left out there) */
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   html body[data-mobile-view="library"] .sidebar {
     max-height: 56vh;
   }
@@ -6046,9 +6306,8 @@ html[data-theme="dark"] .now-playing.is-live #totalTime {
     display: none;
   }
   html:not(.lay-compact) .topbar .search-wrap {
-    order: 3;
-    flex: 1 0 100%;
-    max-width: none;
+    flex: 1 1 200px;
+    min-width: 160px;
   }
   html:not(.lay-compact) .topbar-actions {
     margin-left: auto;
@@ -6089,7 +6348,7 @@ html[data-theme="dark"] .now-playing.is-live #totalTime {
    Like dedicated mobile music apps: one job per tab, big artwork and
    transport controls, hardware buttons for volume, tools tucked away.
    ======================================================================== */
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
   /* Top bar: a single row with the logo, name, Add, theme and light/dark. */
   .topbar {
     flex-wrap: wrap;
@@ -6119,7 +6378,6 @@ html[data-theme="dark"] .now-playing.is-live #totalTime {
     gap: 6px;
   }
   #btnAddFolder,
-  #btnPcFolder,
   #topbarMore,
   #viewMenu,
   #btnToggleLyrics {
@@ -6177,20 +6435,17 @@ html[data-theme="dark"] .now-playing.is-live #totalTime {
     min-height: 0;
     max-height: none;
   }
-  /* Radio tab: just the stations, in one scroll. */
+  /* Radio tab: search + all the stations, in one scroll. */
   body[data-mobile-view="radio"] .center-column,
   body[data-mobile-view="radio"] .lyrics-panel,
-  body[data-mobile-view="radio"] .sidebar > .panel-header,
-  body[data-mobile-view="radio"] .sidebar > .playlist-list {
+  body[data-mobile-view="radio"] .sidebar {
     display: none !important;
   }
-  body[data-mobile-view="radio"] .sidebar {
-    flex: 1;
+  body[data-mobile-view="radio"] .radio-panel {
+    display: flex !important;
+    flex: 1 1 auto;
     min-height: 0;
     max-height: none;
-  }
-  body[data-mobile-view="radio"] .radio-section {
-    border-top: 0;
   }
 
   /* Library tab: browsing first; file tools stay on the computer. */
@@ -6246,5 +6501,345 @@ html[data-theme="dark"] .now-playing.is-live #totalTime {
   }
   html.is-playing .app-credit {
     display: none;
+  }
+}
+
+/* =========================================================================
+   Full desktop layout: a slimmer Now Playing card, so the song list gets more room.
+   (Phones and the Compact player keep their own sizes.)
+   ========================================================================= */
+@media (min-width: 761px) {
+  html:not(.lay-compact) .now-playing {
+    padding: 10px 16px 12px;
+    gap: 8px;
+  }
+  html:not(.lay-compact) .np-top {
+    gap: 14px;
+  }
+  /* Every deck style (vinyl, cassette, reel, VU…) scales down together */
+  html:not(.lay-compact) #deckStage {
+    zoom: 0.8;
+  }
+  /* The digital player is a tall portrait unit: scale it further so it matches the others */
+  html:not(.lay-compact) #deckStage.style-modern-digital {
+    zoom: 0.56;
+  }
+  html:not(.lay-compact) .np-head {
+    gap: 14px;
+  }
+  html[data-light-theme]:not(.lay-compact) .np-head #visualizerCanvas {
+    min-height: 92px;
+  }
+  html:not(.lay-compact) .now-playing .progress-row {
+    padding-top: 4px;
+  }
+  html:not(.lay-compact) .np-story-strip {
+    padding: 6px 8px 6px 14px;
+    gap: 10px;
+  }
+  html:not(.lay-compact) .np-story-teaser {
+    font-size: 0.9rem;
+    line-height: 1.4;
+  }
+  html:not(.lay-compact) .np-story-strip .btn {
+    min-height: 30px;
+    padding-block: 4px;
+    font-size: 0.82rem;
+  }
+
+  /* Both side-rail panels start with headers of the same height */
+  .side-rail > .panel > .panel-header {
+    min-height: 56px;
+    padding-block: 10px;
+  }
+}
+
+/* The deck is drawn at 80% on the full desktop layout, so its column only needs 80% of 380px;
+   the freed width goes to the song info (which then stays on one row more often). */
+@container now-playing (inline-size > 680px) {
+  html:not(.lay-compact) .np-top {
+    grid-template-columns: minmax(0, 304px) minmax(0, 1fr);
+  }
+}
+/* Narrow song-info column (title and visualizer stacked): a shorter visualizer */
+@container np-info (inline-size < 420px) {
+  html[data-light-theme]:not(.lay-compact) .np-head #visualizerCanvas {
+    min-height: 0;
+    height: 64px;
+  }
+}
+
+@media (min-width: 761px) and (max-width: 939px) {
+  html:not(.lay-compact) .topbar .search-wrap {
+    order: 3;
+    flex: 1 0 100%;
+    max-width: none;
+  }
+}
+
+/* =========================================================================
+   Narrow player card (laptops with every panel open, tablets): the deck stays
+   beside the song info, just smaller, instead of stacking on top of it.
+   ========================================================================= */
+@container now-playing (460px <= inline-size <= 820px) {
+  html:not(.lay-compact) .np-top {
+    grid-template-columns: minmax(0, 200px) minmax(0, 1fr);
+    gap: 12px;
+  }
+  /* Title and visualizer side by side again (the song info column decides, below) */
+  html:not(.lay-compact) .np-head {
+    flex-direction: row;
+  }
+  html:not(.lay-compact) .np-head .visualizer-row {
+    width: auto;
+  }
+  html:not(.lay-compact) #deckStage {
+    zoom: 0.52;
+  }
+  html:not(.lay-compact) #deckStage.style-modern-digital {
+    zoom: 0.4;
+  }
+}
+
+/* Playlists header in a narrow panel: "Open" shows just its folder icon, so "+ New" fits */
+.sidebar {
+  container: playlists / inline-size;
+}
+@container playlists (inline-size < 250px) {
+  #btnOpenPlaylist .btn-label {
+    display: none;
+  }
+}
+
+/* Short screens (most laptops, landscape tablets): the credit and © sit on one line */
+@media (min-width: 761px) and (max-height: 860px) {
+  html:not(.lay-compact) .app-credit {
+    flex-direction: row;
+    justify-content: center;
+    flex-wrap: wrap;
+    column-gap: 16px;
+    row-gap: 2px;
+    padding: 0 14px 6px;
+  }
+  html:not(.lay-compact) .credit-pill {
+    font-size: 0.76rem;
+    padding: 3px 14px;
+  }
+}
+
+/* ...unless the song info column itself is narrow: then they stack, with a short visualizer */
+@container np-info (inline-size < 420px) {
+  html:not(.lay-compact) .np-head {
+    flex-direction: column;
+  }
+  html:not(.lay-compact) .np-head .visualizer-row {
+    width: 100%;
+  }
+  html:not(.lay-compact) .np-head #visualizerCanvas {
+    min-height: 0;
+    height: 56px;
+  }
+}
+
+/* Narrow lyrics column (small laptops, landscape tablets): tighter header so the close button fits */
+.lyrics-panel {
+  container: lyrics / inline-size;
+}
+@container lyrics (inline-size < 300px) {
+  .lyrics-panel > .panel-header {
+    padding-inline: 10px;
+    gap: 6px;
+  }
+  .lyrics-mode-tabs {
+    gap: 2px;
+  }
+  .lyrics-mode-tabs .tab-btn {
+    padding-inline: 7px;
+  }
+  .lyrics-header-actions {
+    gap: 2px;
+  }
+}
+
+/* Portrait tablets: the middle column scrolls, so give the song list a useful height below the player */
+@media (min-width: 761px) and (max-width: 999px) {
+  html:not(.lay-compact) .playlist-section {
+    flex: 0 0 max(260px, 42vh);
+  }
+}
+
+/* =========================================================================
+   Phones held sideways (short touch screens): the tab layout, with every bar
+   slimmed down so the content keeps most of the ~390px height.
+   ========================================================================= */
+@media (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
+  html .app-shell .topbar {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 6px 12px;
+  }
+  html .app-shell .topbar .brand-title {
+    display: none;
+  }
+  html:not(.lay-compact) .app-shell .topbar .search-wrap {
+    order: 0;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+  html:not(.lay-compact) .app-shell .topbar .search-wrap input {
+    height: 36px;
+  }
+  html:not(.lay-compact) .app-shell .topbar-actions {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+  .app-credit {
+    display: none;
+  }
+  .mobile-mini-bar {
+    padding: 4px 12px;
+  }
+  .mobile-nav-bar {
+    padding: 2px 8px calc(2px + env(safe-area-inset-bottom, 0px));
+  }
+  .mobile-nav-btn {
+    flex-direction: row;
+    gap: 6px;
+    padding: 6px 4px;
+  }
+  .workspace,
+  .workspace.lyrics-collapsed {
+    padding: 6px 10px;
+  }
+}
+@media (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
+  /* Library tab: playlists on the left, songs on the right */
+  body[data-mobile-view="library"] .workspace {
+    flex-direction: row;
+  }
+  html body[data-mobile-view="library"] .side-rail > .sidebar {
+    flex: 0 0 34%;
+    max-height: none;
+    min-height: 0;
+  }
+  body[data-mobile-view="library"] .center-column {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  /* Radio tab: heading and search share one row; the stations get the rest */
+  body[data-mobile-view="radio"] .radio-panel {
+    display: grid !important;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  body[data-mobile-view="radio"] .radio-panel > .panel-header {
+    border-bottom: 1px solid var(--border);
+  }
+  body[data-mobile-view="radio"] .radio-panel > .radio-search {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  body[data-mobile-view="radio"] .radio-panel > .radio-search svg {
+    margin-top: 0;
+  }
+  body[data-mobile-view="radio"] .radio-panel > .radio-list {
+    grid-column: 1 / -1;
+  }
+}
+
+/* =========================================================================
+   Phones held sideways: slightly smaller text, and the Library tab shows
+   Playlists (top half) and Radio (bottom half) on the left, songs on the right.
+   ========================================================================= */
+@media (max-width: 1000px) and (max-height: 500px) and (pointer: coarse) {
+  html {
+    font-size: 87.5%;
+  }
+  body[data-mobile-view="library"] .workspace > .side-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 0 0 36%;
+    width: auto;
+    min-width: 0;
+    min-height: 0;
+  }
+  html body[data-mobile-view="library"] .side-rail > .sidebar,
+  html body[data-mobile-view="library"] .side-rail > .radio-panel {
+    display: flex;
+    flex: 1 1 0;
+    max-height: none;
+    min-height: 0;
+  }
+  /* Compact headers so each half keeps room for its list */
+  body[data-mobile-view="library"] .side-rail > .panel > .panel-header {
+    min-height: 0;
+    padding: 6px 10px;
+  }
+  body[data-mobile-view="library"] .side-rail .sidebar-header-actions .btn,
+  body[data-mobile-view="library"] #btnOpenPlaylist,
+  body[data-mobile-view="library"] #btnNewPlaylist {
+    min-height: 28px;
+    padding: 2px 8px;
+  }
+  body[data-mobile-view="library"] #btnOpenPlaylist .btn-label {
+    display: none;
+  }
+  /* Radio half: heading and search on one row, like the Radio tab */
+  body[data-mobile-view="library"] .radio-panel {
+    display: grid !important;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  body[data-mobile-view="library"] .radio-panel > .panel-header {
+    border-bottom: 1px solid var(--border);
+  }
+  body[data-mobile-view="library"] .radio-panel .radio-live-badge {
+    display: none;
+  }
+  body[data-mobile-view="library"] .radio-panel > .radio-search {
+    padding: 5px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  body[data-mobile-view="library"] .radio-panel > .radio-search input {
+    height: 28px;
+  }
+  body[data-mobile-view="library"] .radio-panel > .radio-search svg {
+    left: 16px;
+    margin-top: 0;
+  }
+  body[data-mobile-view="library"] .radio-panel > .radio-list {
+    grid-column: 1 / -1;
+    padding-bottom: 4px;
+  }
+  /* Dense rows: one line per playlist and per station */
+  body[data-mobile-view="library"] .side-rail .playlist-list {
+    padding: 3px 6px;
+    gap: 0;
+  }
+  html body[data-mobile-view="library"] .side-rail .playlist-list .playlist-item {
+    min-height: 30px;
+    padding: 3px 8px;
+  }
+  body[data-mobile-view="library"] .radio-group-label {
+    display: none;
+  }
+  body[data-mobile-view="library"] .radio-list {
+    padding: 3px 6px;
+  }
+  body[data-mobile-view="library"] .radio-item {
+    min-height: 32px;
+    padding: 2px 6px;
+    gap: 8px;
+  }
+  body[data-mobile-view="library"] .radio-sub {
+    display: none;
+  }
+  body[data-mobile-view="library"] .radio-art {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
   }
 }

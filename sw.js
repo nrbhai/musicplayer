@@ -1,4 +1,4 @@
-const CACHE_NAME = "soundaris-v96";
+const CACHE_NAME = "soundaris-v104";
 // App shell + bundled fonts, cached on install so the app (and every theme) works offline.
 const ASSETS = [
   "./",

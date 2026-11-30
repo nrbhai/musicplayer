@@ -28,7 +28,8 @@
       var lm = lp.mode === "compact" ? "compact" : "full";
       var lv = lp[lm] || (lm === "compact" ? { sidebar: false, tracks: false, deck: false } : {});
       if (lm === "compact") document.documentElement.classList.add("lay-compact");
-      ["sidebar", "tracks", "deck", "viz"].forEach(function (k) {
+      if (lm === "compact" && lv.radio === undefined) lv.radio = false;
+      ["sidebar", "radio", "tracks", "deck", "viz"].forEach(function (k) {
         if (lv[k] === false) document.documentElement.classList.add("hide-" + k);
       });
     } catch (e) {}
@@ -65,25 +66,17 @@
       </div>
 
       <div class="topbar-actions">
-        <button id="btnAddFiles" class="btn btn-primary" type="button" title="Add audio files or .lrc/.txt lyrics">
+        <button id="btnAddFiles" class="btn btn-primary" type="button" title="Add songs or .lrc/.txt lyrics. They play straight from your device and are never uploaded.">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 5v14M5 12h14" />
           </svg>
           <span>Add Files</span>
         </button>
-        <button id="btnAddFolder" class="btn btn-secondary" type="button" aria-label="Add Folder" title="Import an entire music folder">
+        <button id="btnAddFolder" class="btn btn-secondary" type="button" aria-label="Add Folder" title="Add a whole music folder. Songs play straight from your device and are never uploaded.">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
           </svg>
           <span class="hide-sm">Add Folder</span>
-        </button>
-        <button id="btnPcFolder" class="btn btn-secondary hidden" type="button" aria-label="PC Folder" title="Stream directly from a PC folder without uploading or copying files">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect x="2" y="3" width="20" height="14" rx="2" />
-            <line x1="8" y1="21" x2="16" y2="21" />
-            <line x1="12" y1="17" x2="12" y2="21" />
-          </svg>
-          <span class="hide-sm">PC Folder</span>
         </button>
         <details id="topbarMore" class="topbar-more">
           <summary class="btn btn-ghost topbar-more-trigger">
@@ -138,7 +131,8 @@
             </div>
             <p class="view-menu-label" id="viewShowLabel">Show in <span id="viewModeName">Full</span> layout</p>
             <div class="view-checks" role="group" aria-labelledby="viewShowLabel">
-              <label class="view-check"><input type="checkbox" data-part="sidebar" /> Playlists &amp; Radio</label>
+              <label class="view-check"><input type="checkbox" data-part="sidebar" /> Playlists</label>
+              <label class="view-check"><input type="checkbox" data-part="radio" /> Online Radio</label>
               <label class="view-check"><input type="checkbox" data-part="tracks" /> Song list</label>
               <label class="view-check"><input type="checkbox" data-part="deck" /> Record deck</label>
               <label class="view-check"><input type="checkbox" data-part="viz" /> Visualizer</label>
@@ -176,38 +170,47 @@
       </div>
     </header>
 
-    <!-- Main 3-Column Workspace -->
+    <!-- Main Workspace: side rail | player | lyrics -->
     <main class="workspace" id="workspace">
-      <!-- Left Sidebar: Playlists & Format Support -->
-      <aside class="sidebar panel" aria-label="Playlists and online radio">
-        <div class="panel-header">
-          <h2>Playlists</h2>
-          <div class="sidebar-header-actions">
-            <button id="btnOpenPlaylist" class="btn btn-sm btn-secondary" type="button" title="Open a saved playlist file (.m3u / .m3u8)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-              </svg>
-              Open
-            </button>
-            <button id="btnNewPlaylist" class="btn btn-sm btn-secondary" type="button" title="Create new playlist">
-              + New
-            </button>
+      <!-- Side rail: Playlists and Online Radio, two panels. Side by side on wide screens,
+           stacked on smaller ones; on phones each has its own tab. -->
+      <div class="side-rail">
+        <aside class="sidebar panel" aria-label="Playlists">
+          <div class="panel-header">
+            <h2>Playlists</h2>
+            <div class="sidebar-header-actions">
+              <button id="btnOpenPlaylist" class="btn btn-sm btn-secondary" type="button" aria-label="Open playlist file" title="Open a saved playlist file (.m3u / .m3u8)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                </svg>
+                <span class="btn-label">Open</span>
+              </button>
+              <button id="btnNewPlaylist" class="btn btn-sm btn-secondary" type="button" title="Create new playlist">
+                + New
+              </button>
+            </div>
+            <input id="playlistFileInput" type="file" accept=".m3u,.m3u8,audio/x-mpegurl" hidden />
           </div>
-          <input id="playlistFileInput" type="file" accept=".m3u,.m3u8,audio/x-mpegurl" hidden />
-        </div>
 
-        <nav id="playlistList" class="playlist-list" aria-label="Playlist list"></nav>
+          <nav id="playlistList" class="playlist-list" aria-label="Playlist list"></nav>
+        </aside>
 
-        <!-- Online Radio: a small, hand-picked set of quality stations (js/radio.js) -->
-        <section class="radio-section" aria-labelledby="radioHeading">
-          <div class="radio-header">
+        <!-- Online Radio: a hand-picked set of quality stations (js/radio.js) -->
+        <aside id="radioSection" class="radio-section radio-panel panel" aria-labelledby="radioHeading">
+          <div class="panel-header radio-header">
             <h2 id="radioHeading">Online Radio</h2>
             <span class="radio-live-badge" title="Live streams from hand-picked stations"><i aria-hidden="true"></i><span id="radioCount" class="radio-count" hidden></span>Live</span>
           </div>
+          <div class="radio-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <input id="radioSearch" type="search" placeholder="Search stations" title="Search by station name, city or language" aria-label="Search radio stations" autocomplete="off" />
+          </div>
           <ul id="radioList" class="radio-list" aria-label="Radio stations"></ul>
-        </section>
-
-      </aside>
+        </aside>
+      </div>
 
       <!-- Center Column: Now Playing + Track Queue -->
       <section class="center-column">
@@ -877,34 +880,6 @@
 
         <div id="eqBandsContainer" class="eq-bands-grid"></div>
       </div>
-    </div>
-  </div>
-
-  <!-- Direct PC Folder Streaming Modal (Zero Upload / Zero Copy) -->
-  <div id="pcFolderModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pcFolderModalTitle">
-    <div class="modal-card modal-lg">
-      <div class="modal-header-row">
-        <div>
-          <h3 id="pcFolderModalTitle">Play Directly from PC Folder</h3>
-          <p class="modal-sub">Streams audio straight from your disk (zero uploading, zero file copying) and saves .lrc &amp; stories directly in the same folder.</p>
-        </div>
-        <button id="btnClosePcFolderModal" class="btn btn-icon btn-xs" type="button" aria-label="Close">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M18 6 6 18M6 6l12 12" />
-          </svg>
-        </button>
-      </div>
-      <div id="pcSuggestedFolders" class="story-actions-bar"></div>
-      <div class="lyrics-online-search-row">
-        <input
-          id="pcFolderPathInput"
-          type="text"
-          class="modal-input"
-          placeholder="Enter folder path, e.g. /Users/niraj/Music or C:\Users\Name\Music"
-        />
-        <button id="btnLoadPcFolder" class="btn btn-primary" type="button">Load Folder</button>
-      </div>
-      <p id="pcFolderStatus" class="modal-sub"></p>
     </div>
   </div>
 
